@@ -48,6 +48,7 @@ import download from 'downloadjs';
 import { clsx } from 'clsx';
 import toast from 'react-hot-toast';
 
+import { vendorEditorIds } from '../lib/editorRoster';
 interface TrackingExportModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -90,7 +91,7 @@ export default function TrackingExportModal({
   // Filter vendors by selected editor
   const filteredVendors = selectedEditorId === 'all' 
     ? vendors 
-    : vendors.filter(v => v.editorId === selectedEditorId);
+    : vendors.filter(v => vendorEditorIds(v).includes(selectedEditorId));
 
   // Sync selectedVendorIds when filteredVendors changes
   useEffect(() => {

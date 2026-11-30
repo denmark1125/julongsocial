@@ -48,6 +48,8 @@ interface ScheduleItem {
   /** 這格已經是一則貼文（有標題、有平台），不是只留著的時段 */
   isPost: boolean;
   postStatus?: Post['status'];
+  /** 這篇貼文掛的片（沒掛＝undefined）。非預設剪輯師靠它認「這格是不是我的」 */
+  postAssetId?: string;
 }
 
 /** 一格的狀態，跟「我的剪輯任務」那一列同一個答案 */
@@ -177,16 +179,28 @@ export default function EditorSchedule({ userProfile, onOpenVendorQueue }: {
   }), [shownVendors, slotMoves, extraSlots, dismissedHabits, posts, monthStart, monthEnd]);
 
   /**
+   * 一個 IP 多位剪輯師（2026-11-30）：沒逐支指派的片算 IP 預設剪輯師的。
+   * 不是預設的人在這家 IP 只看得到「自己的片」那幾格，空著的日子、別人的片一律不顯示。
+   */
+  const myEditorId = userProfile?.linkedEditorId;
+  const isDefaultFor = (vendorId: string) => !!myEditorId && vendors.find(v => v.id === vendorId)?.editorId === myEditorId;
+  const myAssetIds = useMemo(() => new Set(assets
+    .filter(a => isOnEditorDesk(a, myEditorId, vid => vendors.find(v => v.id === vid)?.editorId))
+    .map(a => a.id!)), [assets, vendors, myEditorId]);
+
+  /**
    * 每一格的狀態：跟「我的剪輯任務」同一份配對（同一批片、同一個視窗），兩頁保證講同一件事。
    * 查不到的格子＝在配對視窗外（已經過去，或太遠），不畫。
    */
   const cellKind = useMemo(() => {
-    const myEditorId = userProfile?.linkedEditorId;
     // 全公司同一份配對（跟內部、跟我的剪輯任務一樣），再分出哪些是我的
     const { queue: all } = buildCompanyQueue({
       vendors: myVendors, assets, posts, moves: slotMoves, dismissed: dismissedHabits, extras: extraSlots,
     });
-    const queue = editorQueueView(all, a => isOnEditorDesk(a, myEditorId));
+    const queue = editorQueueView(all, a => myAssetIds.has(a.id!), {
+      isDefaultFor: vid => isDefaultFor(vid),
+      mineAssetIds: myAssetIds,
+    });
     const map = new Map<string, CellKind>();
     queue.settled.forEach(r => map.set(r.key, 'attached'));
     queue.stocked.forEach(r => map.set(r.key, 'stock'));
@@ -199,7 +213,8 @@ export default function EditorSchedule({ userProfile, onOpenVendorQueue }: {
       else if (r.kind === 'no_material') map.set(r.key, 'none');
     });
     return map;
-  }, [posts, assets, myVendors, slotMoves, extraSlots, dismissedHabits, userProfile?.linkedEditorId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [posts, assets, myVendors, slotMoves, extraSlots, dismissedHabits, myAssetIds]);
 
   const itemsByDay = useMemo(() => {
     const map = new Map<string, ScheduleItem[]>();
@@ -208,6 +223,12 @@ export default function EditorSchedule({ userProfile, onOpenVendorQueue }: {
       // 「內部剪輯中・不用你剪」也很沒禮貌）。剪輯師只看得到自己的片和還沒有片的日子
       const kind = cellKind.get(item.id);
       if (kind === 'internal' || kind === 'others') return;
+      // 不是這家預設剪輯師：只留跟我的片有關的格子（配對視窗外的舊格子看貼文掛的是不是我的片）
+      if (!isDefaultFor(item.vendorId)) {
+        const mine = kind === 'to_edit' || kind === 'stock' || kind === 'attached'
+          || (!!item.postAssetId && myAssetIds.has(item.postAssetId));
+        if (!mine) return;
+      }
       const key = format(item.date, 'yyyy-MM-dd');
       const list = map.get(key);
       if (list) list.push(item);
@@ -230,6 +251,7 @@ export default function EditorSchedule({ userProfile, onOpenVendorQueue }: {
         title: post.title,
         isPost: true,
         postStatus: post.status,
+        postAssetId: post.assetId && post.assetId !== 'to_be_added' ? post.assetId : undefined,
       });
     }
 
@@ -248,7 +270,8 @@ export default function EditorSchedule({ userProfile, onOpenVendorQueue }: {
 
     for (const list of map.values()) list.sort((a, b) => a.date.getTime() - b.date.getTime());
     return map;
-  }, [posts, monthSlots, shownVendors, monthStart, monthEnd, cellKind]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [posts, monthSlots, shownVendors, monthStart, monthEnd, cellKind, myAssetIds]);
 
   const calendarDays = useMemo(() => {
     const days = eachDayOfInterval({ start: monthStart, end: monthEnd });

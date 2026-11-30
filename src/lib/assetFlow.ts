@@ -88,13 +88,22 @@ export function isFlowFinished(asset: Pick<Asset, 'cloudUploadedAt'> & Partial<P
  *    使用者定的規則：剪了就要付錢，排程／發布都不能讓片消失；「已完成」留到請完款為止（見 isBillable）。
  */
 export function isOnEditorDesk(
-  a: Pick<Asset, 'type' | 'voidedAt' | 'editorId' | 'internalEdit' | 'status' | 'cloudUploadedAt' | 'legacySettlementStatus'>,
+  a: Pick<Asset, 'type' | 'voidedAt' | 'editorId' | 'internalEdit' | 'status' | 'cloudUploadedAt' | 'legacySettlementStatus'> & Partial<Pick<Asset, 'vendorId'>>,
   myEditorId: string | undefined,
+  /**
+   * 這家 IP 的預設剪輯師（vendor.editorId）。有給的話，**沒逐支指派的片只有預設那位看得到**
+   *（2026-11-30 一個 IP 多位剪輯師：又生農場謝謝＋思誼，思誼只該看到派給她的片）。
+   * 沒給＝舊行為（沒指派的片，負責這家的人都看得到），只剩測試在用。
+   */
+  vendorDefaultEditor?: (vendorId: string) => string | undefined,
 ): boolean {
+  const mineOrUnassigned = !myEditorId
+    || (a.editorId ? a.editorId === myEditorId
+      : !vendorDefaultEditor || vendorDefaultEditor(a.vendorId || '') === myEditorId);
   return a.type === 'video' &&
     // 作廢的片不該再出現在剪輯師的工作台，也不會進他的請款清單（見 isBillable）
     !a.voidedAt &&
-    (!myEditorId || !a.editorId || a.editorId === myEditorId) &&
+    mineOrUnassigned &&
     // 內部自己剪的片不進任何外包剪輯師的待辦。
     // ⚠️ 這條一定要有：editorId 空的片本來是「每個被指派這家 IP 的人都看得到」。
     !a.internalEdit &&

@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
+import EditorPickHint from './EditorPickHint';
+import { vendorEditorIds } from '../lib/editorRoster';
 /**
  * 毛片上傳：一次拍攝帶回來的片段，分成幾支素材各自歸檔。
  *
@@ -503,8 +505,9 @@ export default function RawFootageUpload({
                               跟著 IP（{vendor?.editorName || '未設定'}）
                             </option>
                             <option value={INTERNAL}>內部剪輯（不派給外包）</option>
-                            <EditorOptions editors={editors} currentId={g.editorId} />
+                            <EditorOptions editors={editors} currentId={g.editorId} prefer={vendorEditorIds(vendor)} />
                           </select>
+                          <EditorPickHint vendor={vendor} editors={editors} chosenId={g.editorId} internal={g.internalEdit} />
                           {!g.internalEdit && !g.editorId && !vendor?.editorId && (
                             // 三個都空＝這支片不會出現在任何人的待辦裡，現在就要講
                             <p className="text-xs text-amber-700 mt-1">

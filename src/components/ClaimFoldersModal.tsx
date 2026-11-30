@@ -12,6 +12,8 @@ import toast from 'react-hot-toast';
 import { moveInList } from '../lib/editOrder';
 import { X, Loader2, CheckCircle2, FolderOpen, Trash2, ChevronUp, ChevronDown } from 'lucide-react';
 
+import EditorPickHint from './EditorPickHint';
+import { vendorEditorIds } from '../lib/editorRoster';
 /** 下拉選單裡代表「內部剪輯」的值。不是真的 editorId，送出前轉成 internalEdit 旗標（同 RawFootageUpload） */
 const INTERNAL = '__internal__';
 
@@ -251,9 +253,10 @@ export default function ClaimFoldersModal({
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-base"
                   >
                     <option value="">跟著 IP{vendor?.editorId ? `（${editors.find(x => x.id === vendor.editorId)?.name || '未指定'}）` : ''}</option>
-                    <EditorOptions editors={editors} currentId={editorChoice} />
+                    <EditorOptions editors={editors} currentId={editorChoice} prefer={vendorEditorIds(vendor)} />
                     <option value={INTERNAL}>內部剪輯（不給外包）</option>
                   </select>
+                  <EditorPickHint vendor={vendor} editors={editors} chosenId={editorChoice === INTERNAL ? '' : editorChoice} internal={editorChoice === INTERNAL} />
                 </div>
               </div>
 

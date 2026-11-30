@@ -3,16 +3,17 @@ import { addDoc, collection, doc, getDocs, updateDoc } from 'firebase/firestore'
 import { auth, db } from '../firebase';
 import { Editor, EditorKind, EDITOR_KIND_LABEL } from '../types';
 import { assignableEditors, editorKind } from '../lib/editorRoster';
-import { X, UserMinus } from 'lucide-react';
+import { X, UserMinus, Trash2, ChevronDown, ChevronRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 /**
  * 剪輯師管理（2026-10-21 使用者定義）：
  * - 只有兩種：外包（要請款）、內部（自己員工，不請款）。
- * - 離職不刪除：先把他手上沒做完的片、他負責的 IP 改派，再標離職、停用登入（後端 /api/editors/:id/leave）。
+ * - 做過片的人離職不刪除：先把他手上沒做完的片、他負責的 IP 改派，再標離職、停用登入（後端 /api/editors/:id/leave）。
+ * - 從沒做過任何片的人（建錯的、沒合作成的）可以真的刪掉，連登入帳號一起（2026-11-30，後端 /api/editors/:id/delete 會再擋一次）。
  * - 新增外包後，到「員工管理」幫他開登入帳號，再到 IP 卡片指定剪輯師。
  */
-async function callEditorApi(id: string, action: 'leave' | 'review-folder', body: Record<string, unknown>) {
+async function callEditorApi(id: string, action: 'leave' | 'review-folder' | 'delete', body: Record<string, unknown>) {
   const idToken = await auth.currentUser?.getIdToken();
   if (!idToken) throw new Error('認證已過期，請重新登入');
   const res = await fetch(`/api/editors/${encodeURIComponent(id)}/${action}`, {
@@ -40,6 +41,8 @@ export default function EditorRosterModal({ editors, onClose, canManage = false 
   const [busy, setBusy] = useState(false);
   const [groups, setGroups] = useState<LineGroup[]>([]);
   const [folderEdit, setFolderEdit] = useState<{ id: string; link: string } | null>(null);
+  // 已離職的平常收起來，名單只看在職的
+  const [showLeft, setShowLeft] = useState(false);
 
   useEffect(() => {
     if (!canManage) return;
@@ -97,6 +100,29 @@ export default function EditorRosterModal({ editors, onClose, canManage = false 
     }
   };
 
+  const remove = async (e: Editor) => {
+    setBusy(true);
+    try {
+      // 先問後端能不能刪（做過片的不能刪），能刪才跳確認
+      const p = await callEditorApi(e.id!, 'delete', { dryRun: true });
+      const extra = [
+        p.hasLogin ? '他的登入帳號會一起刪掉' : '',
+        p.vendors?.length ? `會從 ${p.vendors.join('、')} 的負責剪輯師拿掉` : '',
+      ].filter(Boolean).join('，');
+      if (!window.confirm(`刪除剪輯師 ${e.name}？
+
+他沒有做過任何片，刪了不會影響任何紀錄。${extra ? `
+${extra}。` : ''}
+刪除後無法復原。`)) return;
+      await callEditorApi(e.id!, 'delete', {});
+      toast.success(`已刪除 ${e.name}`);
+    } catch (err: any) {
+      toast.error(err.message || '刪除失敗');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const active = assignableEditors(editors);
   const left = editors.filter(e => e.leftAt).sort((a, b) => (b.leftAt || '').localeCompare(a.leftAt || ''));
   const targets = assignableEditors(editors.filter(e => e.id !== leaving?.id));
@@ -147,6 +173,18 @@ export default function EditorRosterModal({ editors, onClose, canManage = false 
     </div>
   );
 
+  const deleteButton = (e: Editor) => (
+    <button
+      type="button"
+      onClick={() => remove(e)}
+      disabled={busy}
+      title="只有沒做過任何片的人可以刪除"
+      className="flex items-center gap-1 text-sm font-bold text-gray-400 hover:text-red-600 px-2 py-1 rounded-lg hover:bg-white whitespace-nowrap disabled:opacity-40"
+    >
+      <Trash2 size={14} /> 刪除
+    </button>
+  );
+
   const row = (e: Editor) => (
     <div key={e.id} className="p-3 bg-[#F5F5F0] rounded-xl">
     <div className="flex items-center justify-between gap-2">
@@ -157,7 +195,10 @@ export default function EditorRosterModal({ editors, onClose, canManage = false 
         )}
       </div>
       {e.leftAt ? (
-        <span className="shrink-0 text-[13px] text-gray-400 whitespace-nowrap">{e.leftAt.slice(0, 10)} 離職</span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[13px] text-gray-400 whitespace-nowrap">{e.leftAt.slice(0, 10)} 離職</span>
+          {canManage && deleteButton(e)}
+        </div>
       ) : (
         <div className="flex items-center gap-2 shrink-0">
           <select
@@ -175,6 +216,7 @@ export default function EditorRosterModal({ editors, onClose, canManage = false 
           >
             <UserMinus size={14} /> 離職
           </button>
+          {canManage && deleteButton(e)}
         </div>
       )}
     </div>
@@ -200,7 +242,7 @@ export default function EditorRosterModal({ editors, onClose, canManage = false 
               <>
                 <div className="text-[15px] text-gray-700 space-y-1">
                   <p>還沒完成的片：<b>{preview.assets.length}</b> 支</p>
-                  <p>他是預設剪輯師的 IP：<b>{preview.vendors.length ? preview.vendors.map(v => v.name).join('、') : '沒有'}</b></p>
+                  <p>他負責的 IP：<b>{preview.vendors.length ? preview.vendors.map(v => v.name).join('、') : '沒有'}</b></p>
                   <p className="text-sm text-gray-500">已上傳雲端、已請款的片不動，紀錄照樣顯示他的名字。{leaving.linkedUserUid ? '他的登入帳號會停用。' : ''}</p>
                 </div>
                 {preview.assets.length > 0 && (
@@ -251,8 +293,10 @@ export default function EditorRosterModal({ editors, onClose, canManage = false 
             ))}
             {left.length > 0 && (
               <section className="space-y-2">
-                <h4 className="text-sm font-bold text-gray-400">已離職</h4>
-                {left.map(row)}
+                <button type="button" onClick={() => setShowLeft(v => !v)} className="flex items-center gap-1 text-sm font-bold text-gray-400 hover:text-gray-600">
+                  {showLeft ? <ChevronDown size={14} /> : <ChevronRight size={14} />} 已離職（{left.length}）
+                </button>
+                {showLeft && left.map(row)}
               </section>
             )}
           </div>

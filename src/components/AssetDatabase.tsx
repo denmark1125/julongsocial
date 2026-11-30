@@ -23,7 +23,7 @@ import { resolvePostPicks, waitingPostsFor } from '../lib/postMatch';
 import PlannedPostSelect from './PlannedPostSelect';
 import { visibleVendors, stockVisibleVendors, getPauseStatus, buildPostIndex, getDisplayAssetStatus } from '../lib/vendorStatus';
 import { buildFlowUpdate, buildSubmitUndoUpdate, getClientApprovalTarget, isClientApproved } from '../lib/assetFlow';
-import { isInternalWork } from '../lib/editorRoster';
+import { isInternalWork, vendorEditorIds } from '../lib/editorRoster';
 import { getWorkingEditorId, canReassignEditor, getAssetEditorOwner } from '../lib/editorBilling';
 import { isPickerConfigured } from '../lib/drivePicker';
 import { ASSET_CATEGORIES, ASSET_CATEGORY_DATALIST_ID } from '../lib/assetCategories';
@@ -68,6 +68,8 @@ import download from 'downloadjs';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import toast from 'react-hot-toast';
+
+import EditorPickHint from './EditorPickHint';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -1675,9 +1677,10 @@ ${after}`)) return;
                       {defaultEditorId && (
                         <option value={defaultEditorId}>（預設）{getEditorName(defaultEditorId)} · 這個 IP 的剪輯師</option>
                       )}
-                      <EditorOptions editors={editors} currentId={newAsset.editorId} exclude={defaultEditorId} />
+                      <EditorOptions editors={editors} currentId={newAsset.editorId} exclude={defaultEditorId} prefer={vendorEditorIds(vendors.find(v => v.id === newAsset.vendorId))} />
                       <option value="">先不指定</option>
                     </select>
+                    <EditorPickHint vendor={vendors.find(v => v.id === newAsset.vendorId)} editors={editors} chosenId={newAsset.editorId || ''} />
                     {isOverride && (
                       <p className="text-xs text-amber-600 font-medium ml-1">
                         這支交給 {getEditorName(newAsset.editorId)}，不是這個 IP 的預設剪輯師

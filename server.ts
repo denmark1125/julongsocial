@@ -16,6 +16,7 @@ import { fileURLToPath } from "url";
 import { getAvailableVideoAssets, getOwedVideoCount, getVideoStockAlert, hasVideoTrackingScope, getDeficitBreakdown } from "./src/lib/vendorStatus.js";
 // 交棒狀態的判定要跟前端同一份，不然推播說的「目前狀態」會跟畫面上不一致
 import { deriveFlowStage, FLOW_STAGE_LABEL } from "./src/types.js";
+import { vendorEditorIds, vendorIdsForEditor } from "./src/lib/editorRoster.js";
 import { isDriveConfigured, getQuota, ensureFolder, ensureBatchFolder, sanitizeFolderName, ensureFileParent, getFile, getAccessToken, deleteFilePermanently, renameFile, copyFile, listFolderFiles, createResumableSession, getFileFull, moveFileFull, fetchFileRange, setAnyoneReader, removePermission, isFullDriveConfigured, DriveNotConfiguredError } from "./src/lib/googleDrive.js";
 import { summarizeFolder } from "./src/lib/rawFolder.js";
 import { buildPendingListMessage, buildReminderMessage, buildReviewNotifyMessage, isPendingQuery, listPendingReviews, pickReviewReminders } from "./src/lib/lineReviewNotify.js";
@@ -1157,6 +1158,84 @@ app.post("/api/editors/:id/review-folder", async (req, res) => {
   }
 });
 
+/**
+ * 重算所有剪輯師登入帳號看得到哪些 IP（users.assignedVendorIds）＝他是預設或其中一位負責人的 IP。
+ * 2026-11-30 改到後端：以前是前端存完廠商自己寫 users，但 users 只有主管能寫，
+ * 一般同事改了負責剪輯師，剪輯師帳號範圍不會跟著變（而且錯誤只印在 console）。
+ */
+async function syncAllEditorAccess(): Promise<{ synced: number }> {
+  const [eds, vs] = await Promise.all([adminDb.collection("editors").get(), adminDb.collection("vendors").get()]);
+  const vendors = vs.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+  let synced = 0;
+  for (const d of eds.docs) {
+    const ed: any = d.data();
+    if (!ed.linkedUserUid || ed.leftAt) continue;
+    const ids = vendorIdsForEditor(vendors, d.id);
+    const uref = adminDb.collection("users").doc(ed.linkedUserUid);
+    const cur: string[] = ((await uref.get()).data()?.assignedVendorIds || []);
+    if ([...cur].sort().join(',') === [...ids].sort().join(',')) continue;
+    await uref.update({ assignedVendorIds: ids });
+    synced++;
+  }
+  return { synced };
+}
+
+app.post("/api/editors/sync-access", async (req, res) => {
+  try {
+    const me = await requireUser(req);
+    if (me.role === 'editor') return res.status(403).json({ error: "沒有權限" });
+    return res.json({ ok: true, ...(await syncAllEditorAccess()) });
+  } catch (e: any) {
+    if (e?.httpStatus) return sendAuthError(res, e);
+    console.error("editors/sync-access failed:", e?.message);
+    return res.status(502).json({ error: e?.message || "同步失敗" });
+  }
+});
+
+/**
+ * 刪除剪輯師（2026-11-30）：**只有從沒做過任何片的人**可以刪（建錯的、談了沒合作的）。
+ * 做過片的一律走離職 —— 刪了舊片會找不到人（全庫曾有 38 支片掛在一位被刪掉的剪輯師名下，沒人看得到）。
+ * 有登入帳號的一起刪掉帳號。他在某些 IP 的負責名單上的話順手拿掉；是某家的預設剪輯師則擋下，先去廠商管理換人。
+ */
+app.post("/api/editors/:id/delete", async (req, res) => {
+  try {
+    const me = await requireUser(req);
+    if (me.role !== 'manager' && me.role !== 'engineer') return res.status(403).json({ error: "只有主管可以刪除剪輯師" });
+    const id = String(req.params.id);
+    const dryRun = !!req.body?.dryRun;
+    const edRef = adminDb.collection("editors").doc(id);
+    const ed: any = (await edRef.get()).data();
+    if (!ed) return res.status(404).json({ error: "找不到這位剪輯師" });
+    const [byAssign, byBilling, invoices, vendorAll] = await Promise.all([
+      adminDb.collection("assets").where("editorId", "==", id).limit(1).get(),
+      adminDb.collection("assets").where("billableEditorId", "==", id).limit(1).get(),
+      adminDb.collection("editorInvoices").where("editorId", "==", id).limit(1).get(),
+      adminDb.collection("vendors").get(),
+    ]);
+    if (!byAssign.empty || !byBilling.empty || !invoices.empty) {
+      return res.status(409).json({ error: `${ed.name || '這位剪輯師'}做過片或有請款紀錄，不能刪除，請改用「離職」` });
+    }
+    const asDefault = vendorAll.docs.filter((d: any) => d.data()?.editorId === id);
+    if (asDefault.length) {
+      return res.status(409).json({ error: `他還是 ${asDefault.map((d: any) => d.data()?.name).join('、')} 的預設剪輯師，請先到廠商管理換人` });
+    }
+    const asMember = vendorAll.docs.filter((d: any) => (d.data()?.editorIds || []).includes(id));
+    if (dryRun) return res.json({ ok: true, vendors: asMember.map((d: any) => d.data()?.name || ''), hasLogin: !!ed.linkedUserUid });
+
+    const batch = adminDb.batch();
+    for (const d of asMember) batch.update(d.ref, { editorIds: (d.data()?.editorIds || []).filter((x: string) => x !== id) });
+    batch.delete(edRef);
+    if (ed.linkedUserUid) batch.delete(adminDb.collection("users").doc(ed.linkedUserUid));
+    await batch.commit();
+    if (ed.linkedUserUid) await adminAuth.deleteUser(ed.linkedUserUid).catch((e: any) => console.warn("delete auth user failed:", e?.message));
+    return res.json({ ok: true });
+  } catch (e: any) {
+    if (e?.httpStatus) return sendAuthError(res, e);
+    console.error("editor delete failed:", e?.message);
+    return res.status(502).json({ error: e?.message || "刪除失敗" });
+  }
+});
+
 app.post("/api/editors/:id/leave", async (req, res) => {
   try {
     const me = await requireUser(req);
@@ -1174,10 +1253,13 @@ app.post("/api/editors/:id/leave", async (req, res) => {
       to = (await adminDb.collection("editors").doc(toId).get()).data();
       if (!to || to.leftAt) return res.status(400).json({ error: "改派對象不存在或已離職" });
     }
-    const [assetSnap, vendorSnap] = await Promise.all([
+    const [assetSnap, vendorAll] = await Promise.all([
       adminDb.collection("assets").where("editorId", "==", id).get(),
-      adminDb.collection("vendors").where("editorId", "==", id).get(),
+      adminDb.collection("vendors").get(),
     ]);
+    // 他是預設或其中一位負責人的 IP 都要處理（一個 IP 多位剪輯師，2026-11-30）
+    const vendorDocs = vendorAll.docs.filter((d: any) => vendorEditorIds(d.data()).includes(id));
+    const vendorSnap = { docs: vendorDocs, size: vendorDocs.length };
     const open = assetSnap.docs.filter((d: any) => { const a = d.data(); return !a.cloudUploadedAt && !a.voidedAt && !a.editorInvoiceId; });
     const preview = {
       assets: open.map((d: any) => ({ id: d.id, title: d.data().title || '', vendorName: d.data().vendorName || '' })),
@@ -1199,7 +1281,17 @@ app.post("/api/editors/:id/leave", async (req, res) => {
         }],
       }]);
     }
-    for (const d of vendorSnap.docs) writes.push([d.ref, { editorId: toId, editorName: to ? to.name : '' }]);
+    for (const d of vendorSnap.docs) {
+      const v: any = d.data();
+      // 負責人名單：拿掉他、換成接手的人（有指定的話）。他是預設的話預設也換成接手的人
+      const ids = [...new Set(vendorEditorIds(v).map((x: string) => x === id ? toId : x).filter(Boolean))];
+      const wasDefault = v.editorId === id;
+      const nextDefault = wasDefault ? (toId || ids[0] || '') : (v.editorId || '');
+      const nextName = nextDefault === toId ? (to ? to.name : '')
+        : nextDefault === (v.editorId || '') ? (v.editorName || '')
+          : String((await adminDb.collection("editors").doc(nextDefault).get()).data()?.name || '');
+      writes.push([d.ref, { editorId: nextDefault, editorName: nextName, editorIds: ids }]);
+    }
     writes.push([edRef, { leftAt: now }]);
     for (let i = 0; i < writes.length; i += 400) {
       const batch = adminDb.batch();
@@ -1212,11 +1304,8 @@ app.post("/api/editors/:id/leave", async (req, res) => {
       await adminAuth.revokeRefreshTokens(ed.linkedUserUid).catch(() => {});
       await adminDb.collection("users").doc(ed.linkedUserUid).update({ assignedVendorIds: [], disabledAt: now }).catch(() => {});
     }
-    // 接手的人有登入的話，同步他看得到的 IP（同 VendorManagement.syncEditorVendorAccess）
-    if (to?.linkedUserUid) {
-      const mine = await adminDb.collection("vendors").where("editorId", "==", toId).get();
-      await adminDb.collection("users").doc(to.linkedUserUid).update({ assignedVendorIds: mine.docs.map((d: any) => d.id) });
-    }
+    // 接手的人（和其他負責人）看得到的 IP 跟著名單重算
+    await syncAllEditorAccess();
     return res.json({ ok: true, movedAssets: open.length, movedVendors: vendorSnap.size });
   } catch (e: any) {
     if (e?.httpStatus) return sendAuthError(res, e);

@@ -22,6 +22,7 @@ import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { PASSWORD_SUFFIX, ADMIN_USERNAME } from '../constants';
 
+import { vendorEditorIds } from '../lib/editorRoster';
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
@@ -115,7 +116,8 @@ export default function UserManagement({ currentUserRole, mode = 'users', onOpen
   }, []);
 
   // 剪輯師的廠商存取範圍唯一維護入口是「廠商管理」的「負責剪輯師」欄位，這裡只讀不寫
-  const vendorsForEditor = (editorId?: string) => vendors.filter(v => v.editorId === editorId);
+  // 他是預設或其中一位負責人的 IP（一個 IP 多位剪輯師，2026-11-30）
+  const vendorsForEditor = (editorId?: string) => editorId ? vendors.filter(v => vendorEditorIds(v).includes(editorId)) : [];
 
   const handleBindLineUser = async (connectionId: string, systemUid: string) => {
     try {

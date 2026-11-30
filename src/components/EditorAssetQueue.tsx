@@ -944,7 +944,9 @@ export default function EditorAssetQueue({
   }, [vendorIdsKey]);
 
   // ⚠️ 不看貼文是否已排程／發布（見 isOnEditorDesk）：剪了就要付錢，片不能因為小編排了就消失。
-  const myVideos = assets.filter(a => isOnEditorDesk(a, myEditorId));
+  // 沒逐支指派的片只算 IP 預設剪輯師的（一個 IP 多位剪輯師，2026-11-30）
+  const vendorDefaultEditor = (vendorId: string) => vendors.find(v => v.id === vendorId)?.editorId;
+  const myVideos = assets.filter(a => isOnEditorDesk(a, myEditorId, vendorDefaultEditor));
   const uploads = useUploads();
 
   // 指名給我、但廠商不在我範圍內的片讀不到 vendor 文件，退回素材上的名稱快照
@@ -1014,8 +1016,12 @@ export default function EditorAssetQueue({
       moves: slotMoves, dismissed: dismissedHabits, extras: extraSlots,
     });
     const mineIds = new Set(displayed.map(a => a.id));
-    return editorQueueView(all, a => mineIds.has(a.id));
-  }, [vendors, assets, posts, slotMoves, extraSlots, dismissedHabits, displayed]);
+    return editorQueueView(all, a => mineIds.has(a.id), {
+      isDefaultFor: vid => !!myEditorId && vendors.find(v => v.id === vid)?.editorId === myEditorId,
+      mineAssetIds: new Set(myVideos.map(a => a.id!)),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vendors, assets, posts, slotMoves, extraSlots, dismissedHabits, displayed, myEditorId]);
 
   const toEdit = inBucket('to_edit');
   const toUpload = inBucket('to_upload');

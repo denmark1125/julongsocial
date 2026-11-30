@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import EditorOptions from './EditorOptions';
 import EditorRosterModal from './EditorRosterModal';
 import { format } from 'date-fns';
 import {
@@ -23,6 +22,7 @@ import toast from 'react-hot-toast';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { getContractTargets, getEffectiveVendorStatus } from '../lib/vendorStatus';
+import { assignableEditors, vendorEditorIds } from '../lib/editorRoster';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -77,6 +77,8 @@ function emptyVendorForm() {
     pmUserIds: [] as string[],
     editorId: '',
     editorName: '',
+    // 這家所有負責的剪輯師（含預設那位）。見 types.ts Vendor.editorIds
+    editorIds: [] as string[],
     selfPublishing: false,
     defaultPlatforms: { video: [] as string[], post: [] as string[] },
     // 這個 IP 的毛片放在雲端哪裡。⚠️ 只能用 Google Picker 指，不能手打路徑或貼網址：
@@ -320,17 +322,18 @@ export default function VendorManagement() {
     handleHabitChange(habitIndex, 'platforms', newPlatforms);
   };
 
-  // 剪輯師登入帳號的權限範圍不能手動維護兩份，唯一維護入口是這裡的「負責剪輯師」欄位。
-  // 存完廠商後，重新用「當下所有廠商」算一次該剪輯師實際負責的廠商清單，寫回其登入帳號(如果有的話)。
-  const syncEditorVendorAccess = async (editorId: string | undefined, nextVendors: Vendor[]) => {
-    if (!editorId) return;
-    const editor = editors.find(e => e.id === editorId);
-    if (!editor?.linkedUserUid) return; // 這個剪輯師標籤還沒有登入帳號，沒有東西要同步
-    const vendorIds = nextVendors.filter(v => v.editorId === editorId && v.id).map(v => v.id!);
+  // 剪輯師登入帳號看得到哪些 IP 不手動維護，唯一入口是這裡的「負責剪輯師」。
+  // 存完廠商請後端照全部廠商重算（users 只有主管能寫，前端自己寫的話一般同事改了不會生效）。
+  const syncEditorVendorAccess = async () => {
     try {
-      await updateDoc(doc(db, 'users', editor.linkedUserUid), { assignedVendorIds: vendorIds });
+      const idToken = await auth.currentUser?.getIdToken();
+      const res = await fetch('/api/editors/sync-access', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
     } catch (error) {
       console.error('Sync editor vendor access failed:', error);
+      toast.error('剪輯師帳號的 IP 範圍沒同步成功，請再存一次');
     }
   };
 
@@ -429,6 +432,8 @@ export default function VendorManagement() {
       const { timetreeAliasesText, ...formFields } = formData;
       const data = {
         ...formFields,
+        // 預設那位一定在名單裡、不重複
+        editorIds: vendorEditorIds(formData),
         timetreeAliases: [...new Set((timetreeAliasesText || "").split(/[,，、\s]+/).map(a => a.trim()).filter(a => a && a !== formData.name))],
         socialAccounts: accountsForVendor,
         targetHistory,
@@ -448,7 +453,6 @@ export default function VendorManagement() {
             }),
       };
 
-      const previousEditorId = editingVendor?.editorId;
       let savedVendorId = editingVendor?.id;
 
       const vendorRef = editingVendor ? doc(db, 'vendors', editingVendor.id!) : doc(collection(db, 'vendors'));
@@ -468,15 +472,10 @@ export default function VendorManagement() {
       await batch.commit();
       toast.success(editingVendor ? '廠商資料已更新' : '廠商資料已建立');
 
-      // 模擬存檔後的廠商清單(不用等 onSnapshot 回來)，用來重算剪輯師的廠商存取範圍
-      const savedVendor: Vendor = { ...(editingVendor || {} as Vendor), ...(data as Vendor), id: savedVendorId };
-      const nextVendors = editingVendor
-        ? vendors.map(v => v.id === savedVendorId ? savedVendor : v)
-        : [...vendors, savedVendor];
-      await Promise.all(
-        [...new Set([previousEditorId, formData.editorId].filter(Boolean))]
-          .map(editorId => syncEditorVendorAccess(editorId, nextVendors))
-      );
+      const editorsChanged = [...vendorEditorIds(editingVendor || undefined)].sort().join(',')
+        !== [...vendorEditorIds(data as Vendor)].sort().join(',');
+      if (editorsChanged) await syncEditorVendorAccess();
+
 
       setIsModalOpen(false);
       setEditingVendor(null);
@@ -711,6 +710,7 @@ export default function VendorManagement() {
                       pmUserIds: vendor.pmUserIds || [],
                       editorId: vendor.editorId || '',
                       editorName: vendor.editorName || '',
+                      editorIds: vendorEditorIds(vendor),
                       selfPublishing: vendor.selfPublishing || false,
                       rawFootageFolderId: vendor.rawFootageFolderId || '',
                       rawFootageFolderName: vendor.rawFootageFolderName || '',
@@ -830,10 +830,13 @@ export default function VendorManagement() {
                     <span>已終止合作{vendor.endedAt ? `（${vendor.endedAt}）` : ''}</span>
                   </div>
                 )}
-                {vendor.editorName && (
+                {vendorEditorIds(vendor).length > 0 && (
                   <div className="flex items-center text-xs font-bold text-[#5A5A40] bg-[#5A5A40]/5 px-2 py-1 rounded-lg border border-[#5A5A40]/10 w-fit">
                     <span className="mr-1">剪輯師:</span>
-                    <span>{vendor.editorName}</span>
+                    <span>{vendorEditorIds(vendor).map(id => {
+                      const n = editors.find(e => e.id === id)?.name || (id === vendor.editorId ? vendor.editorName : '') || '?';
+                      return vendorEditorIds(vendor).length > 1 && id === vendor.editorId ? `${n}（預設）` : n;
+                    }).join('、')}</span>
                   </div>
                 )}
                 {vendor.assignedUserIds && vendor.assignedUserIds.length > 0 && (
@@ -1006,21 +1009,48 @@ export default function VendorManagement() {
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">負責剪輯師</label>
-                  <select 
-                    value={formData.editorId}
-                    onChange={(e) => {
-                      const selectedEditor = editors.find(ed => ed.id === e.target.value);
-                      setFormData({ 
-                        ...formData, 
-                        editorId: e.target.value,
-                        editorName: selectedEditor?.name || ''
+                  {(() => {
+                    // 一個 IP 可以給多位剪輯師（2026-11-30）。預設那位：沒逐支指派的片給他、還沒有片的日子也只有他看得到。
+                    // 其他人只看得到逐支指派給他的片。
+                    const picked = vendorEditorIds(formData);
+                    const { external, internal } = assignableEditors(editors);
+                    const list = [...external, ...internal, ...editors.filter(e => e.leftAt && picked.includes(e.id!))];
+                    const setPicked = (ids: string[], def: string) => {
+                      const nextDefault = ids.includes(def) ? def : (ids[0] || '');
+                      setFormData({
+                        ...formData,
+                        editorIds: ids,
+                        editorId: nextDefault,
+                        editorName: editors.find(ed => ed.id === nextDefault)?.name || '',
                       });
-                    }}
-                    className="w-full p-3 bg-[#F5F5F0] rounded-xl border-none focus:ring-2 focus:ring-[#5A5A40]"
-                  >
-                    <option value="">選擇剪輯師</option>
-                    <EditorOptions editors={editors} currentId={formData.editorId} />
-                  </select>
+                    };
+                    const toggle = (id: string) => picked.includes(id)
+                      ? setPicked(picked.filter(x => x !== id), formData.editorId)
+                      : setPicked([...picked, id], formData.editorId || id);
+                    return (
+                      <div className="p-3 bg-[#F5F5F0] rounded-xl space-y-1">
+                        {list.length === 0 && <p className="text-sm text-gray-400">還沒有剪輯師，請先到「剪輯師管理」新增</p>}
+                        {list.map(ed => {
+                          const on = picked.includes(ed.id!);
+                          const isDefault = on && formData.editorId === ed.id;
+                          return (
+                            <div key={ed.id} className="flex items-center justify-between gap-2 py-1">
+                              <label className="flex items-center gap-2 min-w-0 cursor-pointer">
+                                <input type="checkbox" checked={on} onChange={() => toggle(ed.id!)} className="w-4 h-4 accent-[#5A5A40]" />
+                                <span className="truncate text-[15px] text-gray-800">{ed.name}{ed.leftAt ? '（已離職）' : ''}</span>
+                              </label>
+                              {isDefault ? (
+                                <span className="shrink-0 px-2 py-0.5 rounded-full bg-[#5A5A40] text-white text-[13px] font-bold whitespace-nowrap">預設</span>
+                              ) : on ? (
+                                <button type="button" onClick={() => setPicked(picked, ed.id!)} className="shrink-0 text-[13px] font-bold text-[#5A5A40] hover:underline whitespace-nowrap">設為預設</button>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                  <p className="text-[13px] text-gray-400 mt-1">可以勾多位。沒指定剪輯師的片給「預設」那位；其他人只看得到指派給他的片</p>
                 </div>
 
                 {showField && isPickerConfigured() && (myRole === 'engineer' || myRole === 'manager') && (

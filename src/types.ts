@@ -385,8 +385,16 @@ export interface Vendor {
   deficitEntries?: DeficitEntry[]; // 逐月回填的積欠支數明細（取代單一數字，加總就是起始欠片），系統從最後一筆的下個月開始自動接著累加
   manualDeficitBaseline?: number;   // 舊版單一數字校正欄位，僅在 deficitEntries 是空的時候才會被讀取（相容尚未遷移的舊資料）
   manualDeficitUpdatedAt?: string;  // 舊版校正時間，同上，只在沒有 deficitEntries 時作為自動累加的起算月份
+  /** 預設剪輯師：沒逐支指派的片算他的，「還沒有片的日子」也只有他看得到（2026-11-30 使用者定義） */
   editorId?: string;
   editorName?: string; // Keep for display/fallback
+  /**
+   * 這家 IP 所有負責的剪輯師（含預設那位）。2026-11-30：一個 IP 可以給多位剪輯師（又生農場：謝謝＋思誼）。
+   * 不是預設的人只看得到**逐支指派給他**的片，看不到別人的片、也看不到還沒有片的日子
+   *（使用者：「沒發案給他他會覺得我們怎麼不發給他」）。
+   * 讀一律走 editorRoster.vendorEditorIds()，舊資料沒有這欄＝只有預設那位。
+   */
+  editorIds?: string[];
   // 這個 IP 的毛片根資料夾（例如 自媒體IP代操/又生農場/剪輯）。
   // ⚠️ 只能由人用 Google Picker 指一次，**不能靠名稱去找**：我們的授權範圍是 drive.file，
   //    看不到「不是這個 app 建立的」資料夾，用名稱查會回 404。指過一次之後才進得去。

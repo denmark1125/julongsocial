@@ -156,6 +156,8 @@ export interface EditorQueueRow {
   vendorId: string;
   kind: EditorQueueKind;
   asset?: Asset;
+  /** settled 列：那篇貼文掛的是哪支片（只有 id，片不一定在手上）。給「這格是不是我的」判斷用 */
+  attachedAssetId?: string;
   urgent: boolean;
 }
 
@@ -248,7 +250,7 @@ export function buildEditorQueue(opts: {
 
     // 已經掛好素材的那幾天：不進配對，但要留著讓人跟日曆對帳。
     mine.filter(d => d.attachedAssetId).forEach(d => settled.push({
-      key: d.id, date: d.date, deadline: null, vendorId, kind: 'settled', urgent: false,
+      key: d.id, date: d.date, deadline: null, vendorId, kind: 'settled', urgent: false, attachedAssetId: d.attachedAssetId,
     }));
 
     const open = mine.filter(d => !d.attachedAssetId);

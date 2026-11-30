@@ -1,7 +1,7 @@
 import { addDays } from 'date-fns';
 import { Asset, DismissedHabit, ExtraSlot, PlannedSlotMove, Post, Vendor, deriveFlowStage } from '../types';
 import { isClosedOutsideSystem } from './assetFlow';
-import { buildEditorQueue, EditorQueue } from './editorQueue';
+import { buildEditorQueue, EditorQueue, EditorQueueRow } from './editorQueue';
 import { buildHorizonDemands, DemandItem, SUPPLY_HORIZON_DAYS } from './materialSupply';
 import { listPlannedSlots } from './plannedSlots';
 import { buildPostIndex, isAssetSelectable, slotVendors, stockVisibleVendors } from './vendorStatus';
@@ -80,12 +80,26 @@ export function datesOf(queue: EditorQueue): { airDates: Map<string, Date>; dead
  *    剪輯師那邊卻說「沒片」或補上另一支 —— 10-21 盤查時謝謝的畫面有 11 格跟內部對不起來（使用者：內部跟剪輯要一致）。
  * 別人的待剪列：從清單拿掉（不是他的工作），但那一天不是「沒片」，日曆照樣算有安排。
  */
-export function editorQueueView(queue: EditorQueue, isMine: (a: Asset) => boolean): EditorQueue & { othersKeys: Set<string> } {
+export function editorQueueView(
+  queue: EditorQueue,
+  isMine: (a: Asset) => boolean,
+  /**
+   * 一個 IP 多位剪輯師（2026-11-30）。
+   * - isDefaultFor：我是不是這家 IP 的預設剪輯師。不是預設的人，「這天還沒有片」的格子、別人的成片、
+   *   別人的片已掛好的日子都不給他看 —— 他只負責指派給他的那幾支，看到空格會以為「怎麼不發案給我」（使用者原話）。
+   * - mineAssetIds：我的片的 id（含已掛上貼文的），用來認「掛好片的那天」是不是我的。
+   * 沒給＝舊行為（全部算預設）。
+   */
+  opts: { isDefaultFor?: (vendorId: string) => boolean; mineAssetIds?: Set<string> } = {},
+): EditorQueue & { othersKeys: Set<string> } {
   const othersKeys = new Set<string>();
-  const rows = queue.rows.filter(r => {
-    if (r.kind !== 'to_edit' || !r.asset || isMine(r.asset)) return true;
-    othersKeys.add(r.key);
-    return false;
-  });
-  return { ...queue, rows, unassigned: queue.unassigned.filter(isMine), othersKeys };
+  const notDefault = (vendorId: string) => !!opts.isDefaultFor && !opts.isDefaultFor(vendorId);
+  const keep = (r: EditorQueueRow, others: boolean) => { if (others) othersKeys.add(r.key); return !others; };
+  const rows = queue.rows.filter(r => keep(r, r.kind === 'to_edit'
+    ? !!r.asset && !isMine(r.asset)
+    : r.kind === 'no_material' && notDefault(r.vendorId)));
+  const stocked = queue.stocked.filter(r => keep(r, notDefault(r.vendorId) && (!r.asset || !isMine(r.asset))));
+  const settled = queue.settled.filter(r => keep(r, notDefault(r.vendorId)
+    && !(r.attachedAssetId && opts.mineAssetIds?.has(r.attachedAssetId))));
+  return { ...queue, rows, stocked, settled, unassigned: queue.unassigned.filter(isMine), othersKeys };
 }
