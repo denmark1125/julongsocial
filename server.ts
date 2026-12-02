@@ -2393,7 +2393,7 @@ async function userTargetByUid(uid: string): Promise<NotifyTarget[]> {
   return id ? [{ type: "user", id, label: u.displayName || u.username || "同事" }] : [];
 }
 
-/** 業主有動作（要修改／在文案頁改了字）→ 通知送審的那位小編；按「OK」不通知（群組裡已經看得到） */
+/** 業主有動作（要修改／在文案頁改了字／按 OK）→ 通知送審的那位小編（12-02 使用者：按 OK 也要通知，小編才不用一直刷） */
 async function notifyCaptionFeedback(post: any, what: string) {
   try {
     const vendor = (await adminDb.collection("vendors").doc(String(post.vendorId)).get()).data() || {};
@@ -2584,6 +2584,7 @@ async function handleCaptionLineEvent(event: any): Promise<boolean> {
     "captionReview.changeRequestedAt": FieldValue.delete(), "captionReview.changeRequestedByName": FieldValue.delete(),
   });
   await reply(captionReplyText('ok', p));
+  await notifyCaptionFeedback(p, `✅ ${byName && byName !== '業主' ? `業主（${byName}）` : '業主'}在 LINE 按了「文案 OK」`);
   return true;
 }
 
@@ -2692,7 +2693,7 @@ async function captionPageWrite(token: string, postId: string, newContent: strin
     const now = new Date().toISOString();
     const before = String(p.content || '');
     const edited = newContent !== null && newContent !== before;
-    if (newContent === null && p.clientConfirmed) return { status: 200, post: p, edited: false };
+    if (newContent === null && p.clientConfirmed) return { status: 200, post: p, edited: false, already: true };
     tx.update(ref, {
       clientConfirmed: true, internalConfirmed: true, // 同 LINE 按 OK：業主確認＝兩個勾一起打（11-18）
       ...(edited ? {
@@ -2714,6 +2715,7 @@ app.post("/c/:token/approve", async (req, res) => {
   try {
     const r: any = await captionPageWrite(String(req.params.token), String(req.body?.postId || ''), null);
     if (r.status !== 200) return res.status(r.status).json({ error: r.error });
+    if (!r.already) await notifyCaptionFeedback(r.post, '✅ 業主在文案頁按了「文案 OK」');
     return res.json({ ok: true });
   } catch (e: any) {
     console.error("caption page approve failed:", e?.message);
