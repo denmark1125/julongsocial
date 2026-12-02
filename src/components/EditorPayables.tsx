@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { useLiveCollection } from '../lib/liveData';
 import { customFeeRule, describeFeeRule, feeChoices } from '../lib/editorFeeRule';
+import { useEditorFeeRules } from '../lib/editorFeeRulesStore';
 import {
   billingMonthOptions, findFee950Issues, getAssetFee, getBillableEditorId, getBillingMonth,
   groupByVendor, isBillable, isLegacyNeverUploaded, monthLabel, needsLegacyReview,
@@ -48,6 +49,7 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
   const vendors = useLiveCollection<Vendor>('vendors');
   const assets = useLiveCollection<Asset>('assets');
   const editors = useLiveCollection<Editor>('editors');
+  const feeRules = useEditorFeeRules('all');
   const [invoices, setInvoices] = useState<EditorInvoice[]>([]);
   const [month, setMonth] = useState<string>(format(new Date(), 'yyyy-MM'));
 
@@ -1067,7 +1069,7 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
             {(() => {
               // 這位剪輯師有自己的計價（剪輯師管理，12-02）：按鈕換成他的級距，按下＝寫死這支的金額
               const eid = getBillableEditorId(feeAsset, vendors);
-              const rule = customFeeRule(editors.find(e => e.id === eid));
+              const rule = eid ? customFeeRule(feeRules[eid]) : null;
               if (!rule) return null;
               return <>
                 <p className="mt-5 text-sm font-bold text-gray-700">照 {editorName(eid || '')} 的計價（{describeFeeRule(rule)}）</p>
@@ -1083,7 +1085,7 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
                 </div>
               </>;
             })()}
-            {!customFeeRule(editors.find(e => e.id === getBillableEditorId(feeAsset, vendors))) && <>
+            {!customFeeRule(feeRules[getBillableEditorId(feeAsset, vendors) || '']) && <>
             <p className="mt-5 text-sm font-bold text-gray-700">照長度分級</p>
             <div className="mt-2 grid grid-cols-2 gap-3">
               {(['under60', 'over60'] as DurationTier[]).map(t => (

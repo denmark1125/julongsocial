@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { addDoc, collection, deleteField, doc, getDocs, updateDoc } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { Editor, EditorFeeRule, EditorKind, EDITOR_KIND_LABEL } from '../types';
 import { customFeeRule, DEFAULT_FEE_RULE, describeFeeRule, feeRuleError } from '../lib/editorFeeRule';
+import { useEditorFeeRules } from '../lib/editorFeeRulesStore';
 import { assignableEditors, editorKind } from '../lib/editorRoster';
 import { X, UserMinus, Trash2, ChevronDown, ChevronRight } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -177,8 +178,9 @@ ${extra}。` : ''}
   // 剪輯費（12-02 使用者：每個剪輯師算法不一樣）：一支固定金額，或照秒數分很多級。只有外包、只有主管看得到
   type FeeForm = { id: string; mode: 'fixed' | 'tiers'; amount: string; tiers: { sec: string; amt: string }[]; top: string };
   const [feeEdit, setFeeEdit] = useState<FeeForm | null>(null);
+  const feeRules = useEditorFeeRules(canManage ? 'all' : null);
   const openFee = (e: Editor) => {
-    const r = customFeeRule(e) || DEFAULT_FEE_RULE;
+    const r = customFeeRule(feeRules[e.id!]) || DEFAULT_FEE_RULE;
     const tiers = r.mode === 'tiers' ? r.tiers : DEFAULT_FEE_RULE.mode === 'tiers' ? DEFAULT_FEE_RULE.tiers : [];
     setFeeEdit({
       id: e.id!, mode: r.mode,
@@ -197,7 +199,11 @@ ${extra}。` : ''}
     if (err) { toast.error(err); return; }
     setBusy(true);
     try {
-      await updateDoc(doc(db, 'editors', feeEdit.id), { feeRule: reset ? deleteField() : rule });
+      // 存在 editorFeeRules（只有主管和本人讀得到），不放 editors（全部登入者都讀得到）
+      if (reset) await deleteDoc(doc(db, 'editorFeeRules', feeEdit.id));
+      else await setDoc(doc(db, 'editorFeeRules', feeEdit.id), {
+        ...rule, updatedAt: new Date().toISOString(), updatedBy: auth.currentUser?.uid || '',
+      });
       toast.success(reset ? '已改回公司預設' : '已儲存剪輯費。之後送審的片照新價格算');
       setFeeEdit(null);
     } catch {
@@ -212,7 +218,7 @@ ${extra}。` : ''}
   );
   const feeRow = (e: Editor) => {
     if (editorKind(e) !== 'external') return null;
-    const rule = customFeeRule(e);
+    const rule = customFeeRule(feeRules[e.id!]);
     if (feeEdit?.id !== e.id) return (
       <div className="flex items-center gap-2 mt-1 text-[13px] text-gray-500">
         <span className="shrink-0 font-bold whitespace-nowrap">剪輯費</span>

@@ -3,7 +3,7 @@ import { collection, doc, onSnapshot, query, updateDoc, where, writeBatch } from
 import { db, auth } from '../firebase';
 import {
   Asset, AssetFlowStage, DURATION_TIER_LABEL, DurationTier,
-  DismissedHabit, Editor, ExtraSlot, PlannedSlotMove, Post, ShootBooking, UserProfile, Vendor, deriveFlowStage,
+  DismissedHabit, ExtraSlot, PlannedSlotMove, Post, ShootBooking, UserProfile, Vendor, deriveFlowStage,
 } from '../types';
 import {
   buildCloudUploadUpdate,
@@ -22,9 +22,10 @@ import EditingBrief from './EditingBrief';
 import {
   buildEditorQueue, customDeadline, deadlineSince, deadlineStatus, DeadlineTone, deliveryDeadline, EDIT_LEAD_DAYS, EditorQueueRow, formatDeadline, shootBaseDate,
 } from '../lib/editorQueue';
-import { getWorkingEditorId, isBillable } from '../lib/editorBilling';
+import { getWorkingEditorId, isBillable, isManagerRole } from '../lib/editorBilling';
 import { customFeeRule, feeChoices } from '../lib/editorFeeRule';
-import { useLiveCollection } from '../lib/liveData';
+import { useEditorFeeRules } from '../lib/editorFeeRulesStore';
+
 import { canUploadFinishedInApp, uploadFinishedFiles, requestClientCopy, fetchFinishedUploadVendors, uploadReviewFile, finalizeReviewFile } from '../lib/finishedUpload';
 import {
   buildHorizonDemands, buildSupplyPlan, describeSupply, SUPPLY_HORIZON_DAYS,
@@ -901,10 +902,11 @@ export default function EditorAssetQueue({
   // ⚠️ 絕對不能改成用 vendorId 查沒被指派的廠商——那會整條 403，不是回空陣列。
   const myEditorId = userProfile?.linkedEditorId;
   // 剪輯費看「這支是誰剪」的那位剪輯師自己的設定（剪輯師管理，12-02）；沒設＝公司預設兩級
-  const roster = useLiveCollection<Editor>('editors');
+  // 剪輯師只讀得到自己那一份（規則擋），主管讀全部
+  const feeRules = useEditorFeeRules(myEditorId || (isManagerRole(userProfile?.role) ? 'all' : null));
   const feeRuleFor = (asset: Asset) => {
     const eid = getWorkingEditorId(asset, vendors) || myEditorId;
-    return customFeeRule(roster.find(e => e.id === eid));
+    return eid ? customFeeRule(feeRules[eid]) : null;
   };
 
   useEffect(() => {

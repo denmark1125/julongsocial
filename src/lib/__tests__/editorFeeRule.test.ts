@@ -17,8 +17,8 @@ describe('剪輯師自己的剪輯費（12-02）', () => {
     expect(feeRuleError({ mode: 'tiers', tiers: [{ maxSeconds: 60, amount: 750 }] })).not.toBeNull();
     expect(feeRuleError({ mode: 'fixed', amount: -1 })).not.toBeNull();
     expect(feeRuleError({ mode: 'fixed', amount: 200000 })).not.toBeNull();
-    expect(customFeeRule({ feeRule: { mode: 'fixed', amount: NaN } })).toBeNull();
-    expect(customFeeRule({})).toBeNull();
+    expect(customFeeRule({ mode: 'fixed', amount: NaN })).toBeNull();
+    expect(customFeeRule(undefined)).toBeNull();
   });
 });
 

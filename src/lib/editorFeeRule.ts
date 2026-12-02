@@ -1,4 +1,4 @@
-import { EDITOR_FEE_BY_TIER, type DurationTier, type Editor, type EditorFeeRule, type EditorFeeTier } from '../types';
+import { EDITOR_FEE_BY_TIER, type DurationTier, type EditorFeeRule, type EditorFeeTier } from '../types';
 
 /**
  * 每位剪輯師自己的剪輯費（12-02）。兩種：
@@ -36,8 +36,7 @@ export function feeRuleError(rule: EditorFeeRule | null | undefined): string | n
 }
 
 /** 這位剪輯師有沒有自己的計價（有而且設定正確才算） */
-export function customFeeRule(editor: Pick<Editor, 'feeRule'> | null | undefined): EditorFeeRule | null {
-  const r = editor?.feeRule;
+export function customFeeRule(r: EditorFeeRule | null | undefined): EditorFeeRule | null {
   return r && !feeRuleError(r) ? r : null;
 }
 
