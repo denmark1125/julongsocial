@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { addDoc, collection, doc, getDocs, updateDoc } from 'firebase/firestore';
+import { addDoc, collection, deleteField, doc, getDocs, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
-import { Editor, EditorKind, EDITOR_KIND_LABEL } from '../types';
+import { Editor, EditorFeeRule, EditorKind, EDITOR_KIND_LABEL } from '../types';
+import { customFeeRule, DEFAULT_FEE_RULE, describeFeeRule, feeRuleError } from '../lib/editorFeeRule';
 import { assignableEditors, editorKind } from '../lib/editorRoster';
 import { X, UserMinus, Trash2, ChevronDown, ChevronRight } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -173,6 +174,93 @@ ${extra}。` : ''}
     </div>
   );
 
+  // 剪輯費（12-02 使用者：每個剪輯師算法不一樣）：一支固定金額，或照秒數分很多級。只有外包、只有主管看得到
+  type FeeForm = { id: string; mode: 'fixed' | 'tiers'; amount: string; tiers: { sec: string; amt: string }[]; top: string };
+  const [feeEdit, setFeeEdit] = useState<FeeForm | null>(null);
+  const openFee = (e: Editor) => {
+    const r = customFeeRule(e) || DEFAULT_FEE_RULE;
+    const tiers = r.mode === 'tiers' ? r.tiers : DEFAULT_FEE_RULE.mode === 'tiers' ? DEFAULT_FEE_RULE.tiers : [];
+    setFeeEdit({
+      id: e.id!, mode: r.mode,
+      amount: r.mode === 'fixed' ? String(r.amount) : '',
+      tiers: tiers.slice(0, -1).map(t => ({ sec: String(t.maxSeconds), amt: String(t.amount) })),
+      top: String(tiers[tiers.length - 1]?.amount ?? ''),
+    });
+  };
+  const feeFromForm = (f: FeeForm): EditorFeeRule => f.mode === 'fixed'
+    ? { mode: 'fixed', amount: Number(f.amount) }
+    : { mode: 'tiers', tiers: [...f.tiers.map(t => ({ maxSeconds: Number(t.sec), amount: Number(t.amt) })), { maxSeconds: null, amount: Number(f.top) }] };
+  const saveFeeRule = async (reset = false) => {
+    if (!feeEdit) return;
+    const rule = feeFromForm(feeEdit);
+    const err = reset ? null : (feeEdit.mode === 'fixed' && feeEdit.amount.trim() === '' ? '請填金額' : feeRuleError(rule));
+    if (err) { toast.error(err); return; }
+    setBusy(true);
+    try {
+      await updateDoc(doc(db, 'editors', feeEdit.id), { feeRule: reset ? deleteField() : rule });
+      toast.success(reset ? '已改回公司預設' : '已儲存剪輯費。之後送審的片照新價格算');
+      setFeeEdit(null);
+    } catch {
+      toast.error('儲存失敗');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const numInput = (value: string, onChange: (v: string) => void, w = 'w-20') => (
+    <input type="number" min={0} inputMode="numeric" value={value} onChange={ev => onChange(ev.target.value)}
+      className={`${w} px-2 py-1 text-sm bg-white rounded-lg border border-black/10 tabular-nums`} />
+  );
+  const feeRow = (e: Editor) => {
+    if (editorKind(e) !== 'external') return null;
+    const rule = customFeeRule(e);
+    if (feeEdit?.id !== e.id) return (
+      <div className="flex items-center gap-2 mt-1 text-[13px] text-gray-500">
+        <span className="shrink-0 font-bold whitespace-nowrap">剪輯費</span>
+        <span className="truncate">{describeFeeRule(rule || DEFAULT_FEE_RULE)}{rule ? '' : '（公司預設）'}</span>
+        <button type="button" onClick={() => openFee(e)} className="shrink-0 font-bold text-[#5A5A40] hover:underline whitespace-nowrap">設定</button>
+      </div>
+    );
+    const f = feeEdit;
+    const set = (patch: Partial<FeeForm>) => setFeeEdit({ ...f, ...patch });
+    return (
+      <div className="mt-2 p-3 bg-white rounded-xl border border-black/10 space-y-2 text-sm">
+        <div className="flex gap-4">
+          {(['tiers', 'fixed'] as const).map(m => (
+            <label key={m} className="flex items-center gap-1.5 font-bold text-gray-700 whitespace-nowrap cursor-pointer">
+              <input type="radio" checked={f.mode === m} onChange={() => set({ mode: m })} />
+              {m === 'tiers' ? '照秒數分級' : '每支固定金額'}
+            </label>
+          ))}
+        </div>
+        {f.mode === 'fixed' ? (
+          <div className="flex items-center gap-2 whitespace-nowrap">每支 {numInput(f.amount, v => set({ amount: v }), 'w-24')} 元</div>
+        ) : (
+          <div className="space-y-1.5">
+            {f.tiers.map((t, i) => (
+              <div key={i} className="flex items-center gap-2 whitespace-nowrap">
+                {i > 0 && <span className="text-gray-400">{f.tiers[i - 1].sec || '?'}～</span>}
+                {numInput(t.sec, v => set({ tiers: f.tiers.map((x, j) => j === i ? { ...x, sec: v } : x) }), 'w-16')} 秒{i === 0 ? '以下' : ''}
+                {numInput(t.amt, v => set({ tiers: f.tiers.map((x, j) => j === i ? { ...x, amt: v } : x) }))} 元
+                <button type="button" onClick={() => set({ tiers: f.tiers.filter((_, j) => j !== i) })} className="text-gray-400 hover:text-red-600" title="刪掉這一級"><X size={14} /></button>
+              </div>
+            ))}
+            <div className="flex items-center gap-2 whitespace-nowrap">
+              <span>{f.tiers.length ? `${f.tiers[f.tiers.length - 1].sec || '?'} 秒以上` : '不分長度'}</span>
+              {numInput(f.top, v => set({ top: v }))} 元
+            </div>
+            <button type="button" onClick={() => set({ tiers: [...f.tiers, { sec: '', amt: '' }] })} className="font-bold text-[#5A5A40] hover:underline">＋ 加一級</button>
+          </div>
+        )}
+        <p className="text-[13px] text-gray-500">改了只影響之後送審的片；已送審、已請款的金額不會變（要改請到應付對帳逐支調）。</p>
+        <div className="flex items-center gap-2 pt-1">
+          <button type="button" onClick={() => saveFeeRule()} disabled={busy} className="text-sm font-bold text-white bg-[#5A5A40] px-3 py-1 rounded-lg disabled:opacity-40 whitespace-nowrap">儲存</button>
+          {rule && <button type="button" onClick={() => saveFeeRule(true)} disabled={busy} className="text-sm font-bold text-gray-500 px-2 py-1 whitespace-nowrap hover:text-[#5A5A40]">改回公司預設</button>}
+          <button type="button" onClick={() => setFeeEdit(null)} disabled={busy} className="text-sm font-bold text-gray-500 px-2 py-1 whitespace-nowrap">取消</button>
+        </div>
+      </div>
+    );
+  };
+
   const deleteButton = (e: Editor) => (
     <button
       type="button"
@@ -222,6 +310,7 @@ ${extra}。` : ''}
     </div>
     {canManage && !e.leftAt && groupRow(e)}
     {canManage && !e.leftAt && folderRow(e)}
+    {canManage && !e.leftAt && feeRow(e)}
     </div>
   );
 

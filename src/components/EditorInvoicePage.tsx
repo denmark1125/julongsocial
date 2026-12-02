@@ -7,6 +7,7 @@ import {
   Asset, DURATION_TIER_LABEL, EDITOR_FEE_BY_TIER, EDITOR_INVOICING_ENABLED, Editor, EditorInvoice, UserProfile, Vendor,
 } from '../types';
 import { useLiveCollection } from '../lib/liveData';
+import { customFeeRule, describeFeeRule } from '../lib/editorFeeRule';
 import { isInternalWork } from '../lib/editorRoster';
 import {
   billingMonthOptions, buildInvoiceItems, getAssetFee, getBillingMonth,
@@ -368,7 +369,7 @@ export default function EditorInvoicePage({ userProfile }: { userProfile: UserPr
               </span>
             </h3>
             <p className="text-[13px] text-gray-500 mt-0.5">
-              {DURATION_TIER_LABEL.under60} {money(EDITOR_FEE_BY_TIER.under60)}、{DURATION_TIER_LABEL.over60} {money(EDITOR_FEE_BY_TIER.over60)}，特殊金額以主管確認為準。
+              {(() => { const r = customFeeRule(roster.find(e => e.id === myEditorId)); return r ? describeFeeRule(r) : `${DURATION_TIER_LABEL.under60} ${money(EDITOR_FEE_BY_TIER.under60)}、${DURATION_TIER_LABEL.over60} ${money(EDITOR_FEE_BY_TIER.over60)}`; })()}，特殊金額以主管確認為準。
               送出後金額就凍結，金額有問題請先聯絡對接 PM 調整再送出。
             </p>
           </div>

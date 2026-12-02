@@ -702,9 +702,15 @@ export default function AssetDatabase() {
     const fromName = ownerLabel(asset);
     const toName = toInternal ? '內部剪輯' : (nextEditorId ? getEditorName(nextEditorId) : vendorDefaultLabel(asset));
     if (fromName === toName) { setReassigningId(null); return; }
-    const after = toInternal
-      ? '改成內部剪輯後，外包剪輯師的工作台不會再出現這支片。'
-      : `改派後 ${fromName} 會看不到這支片。`;
+    // 已上傳雲端的片（只有主管走得到這裡）：連請款歸屬一起改，不然「誰剪的」跟「誰領錢」會打架
+    const nextBillable = toInternal ? '' : (nextEditorId || vendors.find(v => v.id === asset.vendorId)?.editorId || '');
+    const after = gate.fixesBilling
+      ? (toInternal
+        ? '這支已上傳雲端：改成內部剪輯後，這支不算任何外包的剪輯費。'
+        : `這支已上傳雲端：剪輯費會改算給 ${toName}（照上傳那個月請款）。`)
+      : toInternal
+        ? '改成內部剪輯後，外包剪輯師的工作台不會再出現這支片。'
+        : `改派後 ${fromName} 會看不到這支片。`;
     if (!window.confirm(`把「${asset.title}」從 ${fromName} 改成 ${toName}？
 
 ${after}`)) return;
@@ -723,6 +729,7 @@ ${after}`)) return;
         // 順手補上名稱快照：改派的對象很可能讀不到這家 vendor 的文件
         vendorName: vendors.find(v => v.id === asset.vendorId)?.name || asset.vendorName || '',
         flowLog: [...(asset.flowLog ?? []), entry].slice(-20),
+        ...(gate.fixesBilling ? { billableEditorId: nextBillable || deleteField() } : {}),
       });
       toast.success(toInternal ? '已改成內部剪輯' : `已改派給 ${toName}`);
       setReassigningId(null);

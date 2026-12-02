@@ -274,18 +274,27 @@ export function getAssetEditorOwner(
   return editorId ? { kind: 'editor', editorId } : { kind: 'none' };
 }
 
+/** 主管層級（同 firestore.rules isManager：manager＋工程師；董事不算） */
+export function isManagerRole(role: string | undefined): boolean {
+  return role === 'manager' || role === 'engineer';
+}
+
 export function canReassignEditor(
   asset: Pick<Asset, 'cloudUploadedAt' | 'editorInvoiceId' | 'voidedAt'>,
   role: string | undefined
-): { ok: boolean; reason?: string; needsConfirm?: boolean } {
+): { ok: boolean; reason?: string; needsConfirm?: boolean; fixesBilling?: boolean } {
   // 剪輯師不能改自己的歸屬——安全規則也擋（editorId 不在 isEditorAssetUpdate 白名單）
   if (role === 'editor') return { ok: false, reason: '剪輯師不能改派' };
   if (asset.voidedAt) return { ok: false, reason: '已作廢的片不用改派' };
   // 已入單＝帳務凍結。規則層也擋（touchesEditorAssignment + assetInvoiced）
   if (asset.editorInvoiceId) return { ok: false, reason: '已納入請款單，帳務凍結' };
-  // 已上傳＝剪輯費已經歸屬出去了，這時改派只會讓「誰剪的」跟「誰領錢」打架。
-  // 真的要換人重剪請走作廢重建，不是改派。
-  if (asset.cloudUploadedAt) return { ok: false, reason: '已上傳雲端、剪輯費已歸屬，不能改派' };
+  // 已上傳＝剪輯費已經歸屬出去了，一般同事改派只會讓「誰剪的」跟「誰領錢」打架。
+  // 12-02 使用者：成片已上傳卻掛成「內部剪輯」→ 外包剪輯師領不到錢，要能更正。
+  // 主管（還沒入單前）可以改，改的同時連請款歸屬（billableEditorId）一起改，見 AssetDatabase.reassignEditor。
+  if (asset.cloudUploadedAt) {
+    if (!isManagerRole(role)) return { ok: false, reason: '已上傳雲端、剪輯費已歸屬，要主管才能更正' };
+    return { ok: true, needsConfirm: true, fixesBilling: true };
+  }
   return { ok: true, needsConfirm: true };
 }
 

@@ -3,7 +3,7 @@ import { collection, doc, onSnapshot, query, updateDoc, where, writeBatch } from
 import { db, auth } from '../firebase';
 import {
   Asset, AssetFlowStage, DURATION_TIER_LABEL, DurationTier,
-  DismissedHabit, ExtraSlot, PlannedSlotMove, Post, ShootBooking, UserProfile, Vendor, deriveFlowStage,
+  DismissedHabit, Editor, ExtraSlot, PlannedSlotMove, Post, ShootBooking, UserProfile, Vendor, deriveFlowStage,
 } from '../types';
 import {
   buildCloudUploadUpdate,
@@ -22,7 +22,9 @@ import EditingBrief from './EditingBrief';
 import {
   buildEditorQueue, customDeadline, deadlineSince, deadlineStatus, DeadlineTone, deliveryDeadline, EDIT_LEAD_DAYS, EditorQueueRow, formatDeadline, shootBaseDate,
 } from '../lib/editorQueue';
-import { isBillable } from '../lib/editorBilling';
+import { getWorkingEditorId, isBillable } from '../lib/editorBilling';
+import { customFeeRule, feeChoices } from '../lib/editorFeeRule';
+import { useLiveCollection } from '../lib/liveData';
 import { canUploadFinishedInApp, uploadFinishedFiles, requestClientCopy, fetchFinishedUploadVendors, uploadReviewFile, finalizeReviewFile } from '../lib/finishedUpload';
 import {
   buildHorizonDemands, buildSupplyPlan, describeSupply, SUPPLY_HORIZON_DAYS,
@@ -826,6 +828,8 @@ export default function EditorAssetQueue({
   // 交片送審的確認視窗：同時要選這支是 60 秒以上還是以下（決定單價）
   const [submitAsset, setSubmitAsset] = useState<Asset | null>(null);
   const [submitTier, setSubmitTier] = useState<DurationTier>('under60');
+  /** 這位剪輯師有自己的計價（12-02，剪輯師管理設定）時，選的是哪一級 */
+  const [submitChoice, setSubmitChoice] = useState<string>('');
   /** 交片送審時選的影片檔（必選：送審就是把片傳到審核區，2026-10-21） */
   const [submitFile, setSubmitFile] = useState<File | null>(null);
   const [reviewUploadOn] = useState(isReviewUploadOn);
@@ -896,6 +900,12 @@ export default function EditorAssetQueue({
   // 「這支片指名給我」條件（firestore.rules 的 assetAssignedToMe），所以不會整條 permission-denied。
   // ⚠️ 絕對不能改成用 vendorId 查沒被指派的廠商——那會整條 403，不是回空陣列。
   const myEditorId = userProfile?.linkedEditorId;
+  // 剪輯費看「這支是誰剪」的那位剪輯師自己的設定（剪輯師管理，12-02）；沒設＝公司預設兩級
+  const roster = useLiveCollection<Editor>('editors');
+  const feeRuleFor = (asset: Asset) => {
+    const eid = getWorkingEditorId(asset, vendors) || myEditorId;
+    return customFeeRule(roster.find(e => e.id === eid));
+  };
 
   useEffect(() => {
     if (!myEditorId) { setAssignedAssets([]); return; }
@@ -1102,6 +1112,8 @@ export default function EditorAssetQueue({
   // 送審前先問長度分級：這一步同時決定這支多少錢，所以不能只用 window.confirm 帶過。
   const advance = (asset: Asset) => {
     setSubmitTier(asset.durationTier ?? 'under60');
+    const rule = feeRuleFor(asset);
+    setSubmitChoice(rule ? feeChoices(rule)[0].key : '');
     setSubmitFile(null);
     setSubmitAsset(asset);
   };
@@ -1110,6 +1122,9 @@ export default function EditorAssetQueue({
     const asset = submitAsset;
     const file = submitFile;
     if (!asset || !auth.currentUser) return;
+    const rule = feeRuleFor(asset);
+    const chosen = rule ? feeChoices(rule).find(c => c.key === submitChoice) : null;
+    if (rule && !chosen) { toast.error('請選這支影片多長'); return; }
     if (reviewUploadOn && !file) return;
     // 同一支上一個檔還在傳（例如送審後撤回、換檔再送）：新的檔會被上傳排程忽略，剪輯師卻以為換成功了。
     // 先擋下來講清楚（10-21 使用者測試時遇到）
@@ -1128,7 +1143,9 @@ export default function EditorAssetQueue({
           ...buildFlowUpdate(asset, 'client_review', { byUid: auth.currentUser.uid, byName }),
           // 只寫分級、不寫 editorFee：金額要到請款送出那一刻才凍結，
           // 中間管帳若調整分級價或逐支改價都還來得及。
-          durationTier: submitTier,
+          // 有自己計價的剪輯師（12-02）：送審當下就把金額寫進 editorFee，因為分級是他個人的、durationTier 只認公司兩級。
+          // 之後管帳仍可在「應付對帳」逐支改，入單前都改得動。
+          ...(chosen ? { editorFee: chosen.amount } : { durationTier: submitTier }),
           // 送審歷程只能往後加（規則擋），退片重送＝第 2 筆。日後算送審→業主審完要多久
           submissions: [...(asset.submissions || []), {
             version: (asset.submissions?.length || 0) + 1, submittedAt: now, ...(byName ? { byName } : {}),
@@ -1934,6 +1951,26 @@ export default function EditorAssetQueue({
             <h3 className="text-lg font-bold serif text-[#5A5A40]">確定要交片送審嗎？</h3>
             <p className="mt-2 text-base text-gray-600 break-words">{submitAsset.title}</p>
 
+            {(() => {
+              const rule = feeRuleFor(submitAsset);
+              if (!rule) return null;
+              if (rule.mode === 'fixed') return null; // 一支固定金額：不用選長度
+              return <>
+                <p className="mt-5 text-base font-bold text-gray-700">這支影片多長？</p>
+                <p className="mt-1 text-sm text-gray-500">選錯了可以再跟我們說。</p>
+                <div className="mt-3 grid grid-cols-2 gap-3">
+                  {feeChoices(rule).map(c => (
+                    <button key={c.key} type="button" onClick={() => setSubmitChoice(c.key)}
+                      className={`p-4 rounded-2xl border-2 text-left transition-all ${
+                        submitChoice === c.key ? 'border-[#5A5A40] bg-[#5A5A40]/5' : 'border-black/10 hover:border-black/20'
+                      }`}>
+                      <span className="block text-base font-bold text-[#1a1a1a] whitespace-nowrap">{c.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </>;
+            })()}
+            {!feeRuleFor(submitAsset) && <>
             <p className="mt-5 text-base font-bold text-gray-700">這支影片多長？</p>
             <p className="mt-1 text-sm text-gray-500">選錯了可以再跟我們說。</p>
             <div className="mt-3 grid grid-cols-2 gap-3">
@@ -1952,6 +1989,7 @@ export default function EditorAssetQueue({
                 </button>
               ))}
             </div>
+            </>}
 
             {/* 送審就是把片傳到審核區（2026-10-21）：選好檔才送得出去；送出後影片在背景傳，不用等。
                 試用期間只在開了開關的瀏覽器出現（見 isReviewUploadOn） */}

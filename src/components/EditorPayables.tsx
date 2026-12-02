@@ -7,6 +7,7 @@ import {
   Editor, EditorInvoice, Vendor,
 } from '../types';
 import { useLiveCollection } from '../lib/liveData';
+import { customFeeRule, describeFeeRule, feeChoices } from '../lib/editorFeeRule';
 import {
   billingMonthOptions, findFee950Issues, getAssetFee, getBillableEditorId, getBillingMonth,
   groupByVendor, isBillable, isLegacyNeverUploaded, monthLabel, needsLegacyReview,
@@ -1063,6 +1064,26 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
                 : typeof feeAsset.editorFee === 'number' ? '（自訂金額）' : '（舊素材，沒有分級）'}
             </p>
 
+            {(() => {
+              // 這位剪輯師有自己的計價（剪輯師管理，12-02）：按鈕換成他的級距，按下＝寫死這支的金額
+              const eid = getBillableEditorId(feeAsset, vendors);
+              const rule = customFeeRule(editors.find(e => e.id === eid));
+              if (!rule) return null;
+              return <>
+                <p className="mt-5 text-sm font-bold text-gray-700">照 {editorName(eid || '')} 的計價（{describeFeeRule(rule)}）</p>
+                <div className="mt-2 grid grid-cols-2 gap-3">
+                  {feeChoices(rule).map(c => (
+                    <button key={c.key} type="button" disabled={!!busyId}
+                      onClick={() => saveFee(null, c.amount)}
+                      className="p-4 rounded-2xl border-2 border-black/10 hover:border-[#5A5A40] text-left transition-all disabled:opacity-40">
+                      <span className="block text-base font-bold text-[#1a1a1a] whitespace-nowrap">{c.label}</span>
+                      <span className="block mt-1 text-sm text-[#8B7355] font-bold">NT$ {c.amount.toLocaleString()}</span>
+                    </button>
+                  ))}
+                </div>
+              </>;
+            })()}
+            {!customFeeRule(editors.find(e => e.id === getBillableEditorId(feeAsset, vendors))) && <>
             <p className="mt-5 text-sm font-bold text-gray-700">照長度分級</p>
             <div className="mt-2 grid grid-cols-2 gap-3">
               {(['under60', 'over60'] as DurationTier[]).map(t => (
@@ -1076,6 +1097,7 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
                 </button>
               ))}
             </div>
+            </>}
 
             <p className="mt-5 text-sm font-bold text-gray-700">或指定金額（這一支特例）</p>
             <div className="mt-2 flex gap-2">

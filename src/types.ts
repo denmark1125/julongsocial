@@ -320,7 +320,18 @@ export interface Editor {
    * ⚠️ 不再刪除剪輯師：刪了舊片會掛空。離職前先把手上的片與負責的 IP 改派（見 /api/editors/:id/leave）。
    */
   leftAt?: string;
+  /**
+   * 這位剪輯師的剪輯費（12-02 使用者：每個剪輯師算法不一樣）。沒設＝公司預設（EDITOR_FEE_BY_TIER，60 秒以下／以上）。
+   * 有設的人交片送審時直接把金額寫進 editorFee（見 EditorAssetQueue）；計算一律走 src/lib/editorFeeRule.ts。
+   */
+  feeRule?: EditorFeeRule;
 }
+
+/** 秒數分級的一級：maxSeconds 秒以下 amount 元；maxSeconds=null＝最後一級（以上） */
+export interface EditorFeeTier { maxSeconds: number | null; amount: number }
+export type EditorFeeRule =
+  | { mode: 'fixed'; amount: number }
+  | { mode: 'tiers'; tiers: EditorFeeTier[] };
 
 export type EditorKind = 'external' | 'internal';
 export const EDITOR_KIND_LABEL: Record<EditorKind, string> = { external: '外包', internal: '內部' };
