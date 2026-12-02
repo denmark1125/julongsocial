@@ -298,6 +298,28 @@ export function canReassignEditor(
   return { ok: true, needsConfirm: true };
 }
 
+/**
+ * 成片能不能「退回待剪輯」（12-02 使用者：成片要能退回原始素材重剪）。
+ * 還沒上傳雲端：同事就能退（原本只開放業主審核中，現在修改中／待上傳也可以）。
+ * 已上傳雲端：只有主管能退，而且會一起收回上傳紀錄與請款歸屬（這支先不算剪輯費，重剪上傳後再算）。
+ * 已入請款單、已排進貼文、已作廢的一律不能退。
+ */
+export function canRevertToRaw(
+  asset: Pick<Asset, 'stage' | 'approved' | 'flowStage' | 'cloudUploadedAt' | 'editorInvoiceId' | 'voidedAt' | 'usedInPostId' | 'status'>,
+  role: string | undefined
+): { ok: boolean; reason?: string; afterUpload?: boolean } {
+  if (role === 'editor') return { ok: false, reason: '剪輯師不能退回' };
+  if (asset.voidedAt) return { ok: false, reason: '已作廢' };
+  if (deriveFlowStage(asset) === 'to_edit') return { ok: false, reason: '本來就是待剪輯' };
+  if (asset.editorInvoiceId) return { ok: false, reason: '已納入請款單，不能退回' };
+  if (asset.usedInPostId || asset.status === 'used') return { ok: false, reason: '已排進貼文或已使用，先從貼文拿掉再退回' };
+  if (asset.cloudUploadedAt) {
+    if (!isManagerRole(role)) return { ok: false, reason: '已上傳雲端，要主管才能退回' };
+    return { ok: true, afterUpload: true };
+  }
+  return { ok: true };
+}
+
 export interface EditorMonthSummary {
   editorId: string;
   editorName: string;

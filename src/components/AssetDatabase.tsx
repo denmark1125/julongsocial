@@ -24,7 +24,7 @@ import PlannedPostSelect from './PlannedPostSelect';
 import { visibleVendors, stockVisibleVendors, getPauseStatus, buildPostIndex, getDisplayAssetStatus } from '../lib/vendorStatus';
 import { buildFlowUpdate, buildSubmitUndoUpdate, getClientApprovalTarget, isClientApproved } from '../lib/assetFlow';
 import { isInternalWork, vendorEditorIds } from '../lib/editorRoster';
-import { getWorkingEditorId, canReassignEditor, getAssetEditorOwner } from '../lib/editorBilling';
+import { getWorkingEditorId, canReassignEditor, canRevertToRaw, getAssetEditorOwner } from '../lib/editorBilling';
 import { isPickerConfigured } from '../lib/drivePicker';
 import { ASSET_CATEGORIES, ASSET_CATEGORY_DATALIST_ID } from '../lib/assetCategories';
 import { driveFolderIdFromUrl } from '../lib/driveNaming';
@@ -334,18 +334,25 @@ export default function AssetDatabase() {
     }
   };
 
+  // 成片退回待剪輯（12-02 擴大：修改中／待上傳／已上傳都能退，已上傳的只有主管）。判斷在 canRevertToRaw
   const undoConvert = async (asset: Asset) => {
-    if (deriveFlowStage(asset) !== 'client_review' || asset.cloudUploadedAt || asset.editorInvoiceId || asset.usedInPostId) {
-      toast.error('這支已進入上傳、請款或貼文流程，不能直接退回');
-      return;
-    }
-    if (!window.confirm(`確定要把「${asset.title}」退回待剪嗎？`)) return;
+    const gate = canRevertToRaw(asset, me?.role);
+    if (!gate.ok) { toast.error(gate.reason || '這支現在不能退回'); return; }
+    const msg = gate.afterUpload
+      ? `把「${asset.title}」退回待剪輯？\n\n這支已經上傳雲端：退回後會收回上傳紀錄，這支先不算剪輯費，剪輯師重剪、再上傳後才算。雲端上的舊檔不會被刪。`
+      : `把「${asset.title}」退回待剪輯？\n\n會回到剪輯師的待剪清單重剪。`;
+    if (!window.confirm(msg)) return;
     try {
-      await updateDoc(doc(db, 'assets', asset.id!), buildSubmitUndoUpdate(asset, {
-        byUid: auth.currentUser?.uid,
-        note: '內部撤回誤按轉成片',
-      }));
-      toast.success('已退回待剪');
+      await updateDoc(doc(db, 'assets', asset.id!), {
+        ...buildSubmitUndoUpdate(asset, {
+          byUid: auth.currentUser?.uid,
+          byName: me?.displayName || me?.username || '',
+          note: gate.afterUpload ? '成片退回待剪輯（收回上傳）' : '成片退回待剪輯',
+        }),
+        ...(gate.afterUpload ? { cloudUploadedAt: '', billableEditorId: deleteField() } : {}),
+        ...(asset.clientApprovedAt ? { clientApprovedAt: deleteField() } : {}),
+      });
+      toast.success('已退回待剪輯');
       setFilterStage('raw');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `assets/${asset.id}`);
@@ -1472,10 +1479,10 @@ ${after}`)) return;
                           <MessageSquareText size={12} /><span>備註</span>
                         </button>
                       )}
-                      {deriveFlowStage(asset) === 'client_review' && !asset.cloudUploadedAt && !asset.editorInvoiceId && !asset.usedInPostId && (
+                      {canRevertToRaw(asset, me?.role).ok && (
                         <button
                           onClick={() => undoConvert(asset)}
-                          title="退回待剪"
+                          title="退回待剪輯（回到剪輯師的待剪清單重剪）"
                           className="shrink-0 whitespace-nowrap px-3 py-1 rounded-lg text-[13px] font-bold transition-colors flex items-center space-x-1 bg-gray-100 text-gray-400 hover:bg-gray-200 hover:text-gray-600"
                         >
                           <RotateCcw size={12} /> <span>退回</span>
