@@ -4,13 +4,17 @@ import { EDITOR_FEE_BY_TIER, type DurationTier, type EditorFeeRule, type EditorF
  * 每位剪輯師自己的剪輯費（12-02）。兩種：
  *   fixed —— 一支固定金額
  *   tiers —— 照秒數分級，可以設很多級（例：30 秒以下 600／30～60 秒 750／60 秒以上 900）
- * 沒設的剪輯師＝公司預設（60 秒以下 750、以上 900），舊流程（durationTier）完全不變。
+ * 沒設的剪輯師＝公司預設：每支 750（12-02 使用者定）。
+ * ⚠️ 已經用舊兩級（durationTier）送審的片照舊算（EDITOR_FEE_BY_TIER），只有之後送審的片照這裡算。
  */
 
 export const FEE_MAX = 100000;
 
-/** 公司預設，用分級的樣子表示（畫面顯示、表單預填用） */
-export const DEFAULT_FEE_RULE: EditorFeeRule = {
+/** 公司預設：沒設的剪輯師每支 750（12-02） */
+export const DEFAULT_FEE_RULE: EditorFeeRule = { mode: 'fixed', amount: 750 };
+
+/** 點「要照秒數分級？」時預填的樣子（舊的公司兩級） */
+export const TIER_TEMPLATE: EditorFeeRule = {
   mode: 'tiers',
   tiers: [{ maxSeconds: 60, amount: EDITOR_FEE_BY_TIER.under60 }, { maxSeconds: null, amount: EDITOR_FEE_BY_TIER.over60 }],
 };
@@ -33,6 +37,11 @@ export function feeRuleError(rule: EditorFeeRule | null | undefined): string | n
     prev = s;
   }
   return null;
+}
+
+/** 這位剪輯師實際照什麼算：自己的設定，沒有就公司預設 */
+export function effectiveFeeRule(r: EditorFeeRule | null | undefined): EditorFeeRule {
+  return customFeeRule(r) || DEFAULT_FEE_RULE;
 }
 
 /** 這位剪輯師有沒有自己的計價（有而且設定正確才算） */

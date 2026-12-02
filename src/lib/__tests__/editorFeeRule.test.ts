@@ -4,7 +4,7 @@ import { canReassignEditor } from '../editorBilling';
 
 describe('剪輯師自己的剪輯費（12-02）', () => {
   it('預設＝公司兩級', () => {
-    expect(describeFeeRule(DEFAULT_FEE_RULE)).toBe('60 秒以下 750、60 秒以上 900');
+    expect(describeFeeRule(DEFAULT_FEE_RULE)).toBe('每支 750');
   });
   it('固定金額與多級', () => {
     expect(describeFeeRule({ mode: 'fixed', amount: 800 })).toBe('每支 800');

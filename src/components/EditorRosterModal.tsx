@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { addDoc, collection, deleteDoc, doc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { Editor, EditorFeeRule, EditorKind, EDITOR_KIND_LABEL } from '../types';
-import { customFeeRule, DEFAULT_FEE_RULE, describeFeeRule, feeRuleError } from '../lib/editorFeeRule';
+import { customFeeRule, DEFAULT_FEE_RULE, describeFeeRule, feeRuleError, TIER_TEMPLATE } from '../lib/editorFeeRule';
 import { useEditorFeeRules } from '../lib/editorFeeRulesStore';
 import { assignableEditors, editorKind } from '../lib/editorRoster';
 import { X, UserMinus, Trash2, ChevronDown, ChevronRight } from 'lucide-react';
@@ -178,12 +178,12 @@ ${extra}。` : ''}
   // 剪輯費（12-02 使用者：每個剪輯師算法不一樣）：一支固定金額，或照秒數分很多級。只有外包、只有主管看得到
   type FeeForm = { id: string; mode: 'fixed' | 'tiers'; amount: string; tiers: { sec: string; amt: string }[]; top: string };
   const [feeEdit, setFeeEdit] = useState<FeeForm | null>(null);
-  const feeRules = useEditorFeeRules(canManage ? 'all' : null);
+  const { rules: feeRules } = useEditorFeeRules(canManage ? 'all' : null);
   const openFee = (e: Editor) => {
     // 12-02 使用者：沒特別分秒數就只填一個金額 → 還沒設過的人一打開就是「單一金額」，分級要另外點開
     const own = customFeeRule(feeRules[e.id!]);
     const r = own || DEFAULT_FEE_RULE;
-    const tiers = r.mode === 'tiers' ? r.tiers : DEFAULT_FEE_RULE.mode === 'tiers' ? DEFAULT_FEE_RULE.tiers : [];
+    const tiers = r.mode === 'tiers' ? r.tiers : TIER_TEMPLATE.mode === 'tiers' ? TIER_TEMPLATE.tiers : [];
     setFeeEdit({
       id: e.id!, mode: own ? own.mode : 'fixed',
       amount: r.mode === 'fixed' ? String(r.amount) : '',

@@ -7,7 +7,7 @@ import {
   Asset, DURATION_TIER_LABEL, EDITOR_FEE_BY_TIER, EDITOR_INVOICING_ENABLED, Editor, EditorInvoice, UserProfile, Vendor,
 } from '../types';
 import { useLiveCollection } from '../lib/liveData';
-import { customFeeRule, describeFeeRule } from '../lib/editorFeeRule';
+import { describeFeeRule, effectiveFeeRule } from '../lib/editorFeeRule';
 import { useEditorFeeRules } from '../lib/editorFeeRulesStore';
 import { isInternalWork } from '../lib/editorRoster';
 import {
@@ -147,7 +147,7 @@ export default function EditorInvoicePage({ userProfile }: { userProfile: UserPr
   //    錢照算。用不用是我們的事，不是他的事。
   const roster = useLiveCollection<Editor>('editors');
   // 自己的剪輯費設定（只讀得到自己那份）
-  const myFeeRules = useEditorFeeRules(myEditorId);
+  const { rules: myFeeRules } = useEditorFeeRules(myEditorId);
   const myAssets = useMemo(
     () => assets.filter(a =>
       a.type === 'video' &&
@@ -373,7 +373,7 @@ export default function EditorInvoicePage({ userProfile }: { userProfile: UserPr
               </span>
             </h3>
             <p className="text-[13px] text-gray-500 mt-0.5">
-              {(() => { const r = customFeeRule(myEditorId ? myFeeRules[myEditorId] : null); return r ? describeFeeRule(r) : `${DURATION_TIER_LABEL.under60} ${money(EDITOR_FEE_BY_TIER.under60)}、${DURATION_TIER_LABEL.over60} ${money(EDITOR_FEE_BY_TIER.over60)}`; })()}，特殊金額以主管確認為準。
+              {describeFeeRule(effectiveFeeRule(myEditorId ? myFeeRules[myEditorId] : null))}，特殊金額以主管確認為準。
               送出後金額就凍結，金額有問題請先聯絡對接 PM 調整再送出。
             </p>
           </div>

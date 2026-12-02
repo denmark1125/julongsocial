@@ -23,7 +23,7 @@ import {
   buildEditorQueue, customDeadline, deadlineSince, deadlineStatus, DeadlineTone, deliveryDeadline, EDIT_LEAD_DAYS, EditorQueueRow, formatDeadline, shootBaseDate,
 } from '../lib/editorQueue';
 import { getWorkingEditorId, isBillable, isManagerRole } from '../lib/editorBilling';
-import { customFeeRule, feeChoices } from '../lib/editorFeeRule';
+import { effectiveFeeRule, feeChoices } from '../lib/editorFeeRule';
 import { useEditorFeeRules } from '../lib/editorFeeRulesStore';
 
 import { canUploadFinishedInApp, uploadFinishedFiles, requestClientCopy, fetchFinishedUploadVendors, uploadReviewFile, finalizeReviewFile } from '../lib/finishedUpload';
@@ -903,10 +903,12 @@ export default function EditorAssetQueue({
   const myEditorId = userProfile?.linkedEditorId;
   // 剪輯費看「這支是誰剪」的那位剪輯師自己的設定（剪輯師管理，12-02）；沒設＝公司預設兩級
   // 剪輯師只讀得到自己那一份（規則擋），主管讀全部
-  const feeRules = useEditorFeeRules(myEditorId || (isManagerRole(userProfile?.role) ? 'all' : null));
+  const { rules: feeRules, ready: feeReady } = useEditorFeeRules(myEditorId || (isManagerRole(userProfile?.role) ? 'all' : null));
+  // 沒設的人＝公司預設每支 750（12-02）；所以一律有一套規則，舊的「60 秒以上／以下」選項不再出現
   const feeRuleFor = (asset: Asset) => {
-    const eid = getWorkingEditorId(asset, vendors) || myEditorId;
-    return eid ? customFeeRule(feeRules[eid]) : null;
+    // 交片的人就是剪輯師本人（這頁只有剪輯師進得來），照他自己的價錢；他也只讀得到自己那份
+    const eid = myEditorId || getWorkingEditorId(asset, vendors);
+    return effectiveFeeRule(eid ? feeRules[eid] : null);
   };
 
   useEffect(() => {
@@ -1115,7 +1117,7 @@ export default function EditorAssetQueue({
   const advance = (asset: Asset) => {
     setSubmitTier(asset.durationTier ?? 'under60');
     const rule = feeRuleFor(asset);
-    setSubmitChoice(rule ? feeChoices(rule)[0].key : '');
+    setSubmitChoice(feeChoices(rule)[0].key);
     setSubmitFile(null);
     setSubmitAsset(asset);
   };
@@ -1124,9 +1126,10 @@ export default function EditorAssetQueue({
     const asset = submitAsset;
     const file = submitFile;
     if (!asset || !auth.currentUser) return;
+    if (!feeReady) { toast.error('還在讀剪輯費設定，請稍等幾秒再送；一直這樣請重新整理'); return; }
     const rule = feeRuleFor(asset);
-    const chosen = rule ? feeChoices(rule).find(c => c.key === submitChoice) : null;
-    if (rule && !chosen) { toast.error('請選這支影片多長'); return; }
+    const chosen = feeChoices(rule).find(c => c.key === submitChoice) || null;
+    if (!chosen) { toast.error('請選這支影片多長'); return; }
     if (reviewUploadOn && !file) return;
     // 同一支上一個檔還在傳（例如送審後撤回、換檔再送）：新的檔會被上傳排程忽略，剪輯師卻以為換成功了。
     // 先擋下來講清楚（10-21 使用者測試時遇到）
