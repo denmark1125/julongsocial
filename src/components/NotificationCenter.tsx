@@ -73,7 +73,7 @@ export default function NotificationCenter({ quota, used }: { quota?: number | n
     setSaving(k.id);
     try {
       await api('/api/admin/notify-rules/set', { kind: k.id, mode });
-      toast.success(`${k.label}：${NOTIFY_MODE_LABEL[mode]}`);
+      toast.success(`${k.label}：${k.perVendor ? (mode === 'off' ? '關閉' : '依 IP 開放（廠商卡有勾的才正式發）') : NOTIFY_MODE_LABEL[mode]}`);
       await load();
     } catch (e: any) {
       toast.error(e.message);
@@ -138,6 +138,22 @@ export default function NotificationCenter({ quota, used }: { quota?: number | n
                     {k.rule?.updatedBy ? `　·　${k.rule.updatedBy} 改過` : ''}
                   </p>
                 </div>
+                {k.perVendor ? (
+                // 逐 IP 開放（12-02 業主審文案）：這裡只管全部停掉；正式發給誰看廠商卡的勾選
+                <div className="flex bg-[#F5F5F0] p-1 rounded-xl shrink-0">
+                  {(['off', 'test'] as NotifyMode[]).map(m => {
+                    const on = m === 'off' ? k.mode === 'off' : k.mode !== 'off';
+                    return (
+                      <button key={m} disabled={saving === k.id} onClick={() => setMode(k, m)}
+                        title={m === 'off' ? '全部 IP 都不發' : '廠商卡勾了「開放業主審文案」的 IP 正式發，其他只發管理者'}
+                        className={`px-3 py-1.5 rounded-lg text-[13px] font-bold whitespace-nowrap transition-all disabled:opacity-40 ${
+                          on ? (m === 'off' ? 'bg-white text-gray-600 shadow-sm' : 'bg-[#5A5A40] text-white shadow-sm') : 'text-gray-400 hover:text-gray-600'}`}>
+                        {m === 'off' ? '關閉' : '依 IP 開放'}
+                      </button>
+                    );
+                  })}
+                </div>
+                ) : (
                 <div className="flex bg-[#F5F5F0] p-1 rounded-xl shrink-0">
                   {MODES.map(m => {
                     const disabled = saving === k.id || (k.planned && m === 'live');
@@ -151,6 +167,7 @@ export default function NotificationCenter({ quota, used }: { quota?: number | n
                     );
                   })}
                 </div>
+                )}
               </li>
             );
           })}

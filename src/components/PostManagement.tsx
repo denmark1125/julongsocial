@@ -1444,7 +1444,7 @@ export default function PostManagement({ prefill, onPrefillConsumed, focusPostId
                     return (
                       <CaptionReviewPanel
                         post={live}
-                        vendorName={vendors.find(v => v.id === live.vendorId)?.name || ''}
+                        vendor={vendors.find(v => v.id === live.vendorId) || {}}
                         unsaved={(formData.content || '') !== (live.content || '')}
                         onApplyText={text => setFormData({ ...formData, content: text })}
                       />

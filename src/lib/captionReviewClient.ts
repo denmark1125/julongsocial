@@ -31,7 +31,7 @@ export async function sendCaptionReview(posts: Post[], vendor: CaptionSendTarget
   try {
     const r = await call('/api/posts/caption-review/send', { postIds: posts.map(p => p.id) });
     toast.success(r.mode === 'test'
-      ? '目前是測試模式：卡片只發給管理者，沒有進客戶群組'
+      ? '這個 IP 還沒開放業主審文案：卡片只發給管理者，沒有進客戶群組'
       : `已送到客戶群組（${r.count} 篇）`, { id: t, duration: 5000 });
     return true;
   } catch (e: any) {

@@ -260,7 +260,7 @@ export default function PostDetailModal({ post, vendor, asset, onClose, assets, 
           </div>
 
           {/* 業主審文案（11-16）：送審、業主意見、修改紀錄 */}
-          {editable && <CaptionReviewPanel post={post} vendorName={vendor?.name || ''} />}
+          {editable && <CaptionReviewPanel post={post} vendor={vendor || {}} />}
         </div>
 
         {/* Footer */}

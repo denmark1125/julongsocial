@@ -101,6 +101,7 @@ function emptyVendorForm() {
     tiktokBsId: '',
     tiktokHandle: '',
     auditSkipPlatforms: [] as string[],
+    captionReviewOpen: false,
   };
 }
 
@@ -727,6 +728,7 @@ export default function VendorManagement() {
                       tiktokBsId: vendor.tiktokBsId || '',
                       tiktokHandle: vendor.tiktokHandle || '',
                       auditSkipPlatforms: vendor.auditSkipPlatforms || [],
+                      captionReviewOpen: vendor.captionReviewOpen === true,
                       // 還沒在這張卡上明確設定的，先帶入「發布習慣」裡已經設好的平台：
                       // 老闆原本就在那裡設過，打開來應該是已經勾好的狀態，不是一張空表。
                       // 按下儲存就會變成這張卡上的正式設定，之後不再依賴發布習慣。
@@ -1355,6 +1357,27 @@ export default function VendorManagement() {
                     })}
                   </div>
                 </div>
+
+                {/* 業主審文案逐 IP 開放（12-02）：先開鑫丰邑，其他 IP 逐步勾 */}
+                {showField && isManagerRole && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">業主審文案</label>
+                  <div className="bg-[#F5F5F0] rounded-2xl p-3">
+                    <label className="flex items-start gap-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formData.captionReviewOpen}
+                        onChange={(e) => setFormData({ ...formData, captionReviewOpen: e.target.checked })}
+                        className="mt-0.5 rounded border-gray-300 text-[#5A5A40] focus:ring-[#5A5A40]"
+                      />
+                      <span>
+                        <span className="block text-sm font-bold text-gray-700">開放業主審文案</span>
+                        <span className="block text-[13px] text-gray-400">勾選＝小編按「送業主審文案」，卡片會發進這個 IP 的客戶 LINE 群組。不勾＝只發測試卡片給管理者，業主收不到。</span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+                )}
 
                 {/* 發布稽核（2026-11-05）：系統每分鐘拿排程去比 IG/FB 實際發出去的貼文 */}
                 {showField && isManagerRole && (

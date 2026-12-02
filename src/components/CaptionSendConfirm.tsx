@@ -10,7 +10,7 @@ import { captionDateLabel } from '../lib/captionReview';
  * 送業主審文案的防呆視窗（11-18，取代瀏覽器的 window.confirm）：
  * 寫清楚送到哪個群組、哪幾篇、幾個字、是不是重送，按「確定送出」才發。
  */
-export interface CaptionSendTarget { name?: string; clientLineGroupId?: string }
+export interface CaptionSendTarget { name?: string; clientLineGroupId?: string; captionReviewOpen?: boolean }
 
 function Dialog({ posts, vendor, done }: { posts: Post[]; vendor: CaptionSendTarget; done: (ok: boolean) => void }) {
   // 群組名稱只有主管讀得到（line_groups 規則），讀不到就寫通稱
@@ -28,6 +28,8 @@ function Dialog({ posts, vendor, done }: { posts: Post[]; vendor: CaptionSendTar
   }, [done]);
 
   const resend = posts.filter(p => p.captionReview?.sentAt);
+  // 12-02 逐 IP 開放：廠商卡沒勾「開放業主審文案」的 IP 只發測試卡片給管理者
+  const open = vendor.captionReviewOpen === true;
   const one = posts.length === 1 ? posts[0] : null;
   const row = 'flex gap-3 text-[15px] leading-relaxed';
   const key = 'shrink-0 w-12 text-gray-400';
@@ -38,7 +40,7 @@ function Dialog({ posts, vendor, done }: { posts: Post[]; vendor: CaptionSendTar
         <h3 className="text-[19px] font-bold mb-4">送給業主審文案？</h3>
         <div className="space-y-1.5">
           <div className={row}><span className={key}>IP</span><span className="font-bold">{vendor.name || '—'}</span></div>
-          <div className={row}><span className={key}>送到</span><span>{groupName ? `LINE 群組「${groupName}」` : '這個 IP 綁定的客戶 LINE 群組'}</span></div>
+          <div className={row}><span className={key}>送到</span><span>{!open ? '測試：只發給管理者（業主收不到）' : groupName ? `LINE 群組「${groupName}」` : '這個 IP 綁定的客戶 LINE 群組'}</span></div>
           {one ? (
             <>
               <div className={row}><span className={key}>貼文</span><span className="min-w-0 break-words">{captionDateLabel(one.scheduledAt) ? `預計 ${captionDateLabel(one.scheduledAt)}　` : ''}「{one.title || '未命名'}」</span></div>
@@ -55,8 +57,8 @@ function Dialog({ posts, vendor, done }: { posts: Post[]; vendor: CaptionSendTar
           )}
         </div>
         <div className="bg-amber-50 text-amber-800 rounded-xl px-3 py-2.5 text-[14px] leading-relaxed mt-4">
-          送出後業主馬上會在群組看到。
-          {resend.length > 0 && <><br />{one ? '這篇之前送過，這次卡片會標「修改版」。' : `其中 ${resend.length} 篇之前送過，卡片會標「修改版」。`}</>}
+          {open ? '送出後業主馬上會在群組看到。' : <>這個 IP 還沒開放業主審文案，貼文也不會標成已送審。<br />要正式發給業主，請到「廠商管理」編輯這個 IP，勾選「開放業主審文案」。</>}
+          {open && resend.length > 0 && <><br />{one ? '這篇之前送過，這次卡片會標「修改版」。' : `其中 ${resend.length} 篇之前送過，卡片會標「修改版」。`}</>}
         </div>
         <div className="flex gap-3 mt-5">
           <button type="button" onClick={() => done(false)} className="flex-1 py-3 rounded-xl border border-black/10 text-[15px] font-bold text-gray-600 hover:bg-gray-50">取消</button>

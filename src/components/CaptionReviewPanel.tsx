@@ -3,6 +3,7 @@ import { CheckSquare, Send, Square, Trash2 } from 'lucide-react';
 import { Post } from '../types';
 import { CAPTION_STATUS_LABEL, CaptionStatus, canSendCaption, captionStatus } from '../lib/captionReview';
 import { diffChangesInContext, diffText } from '../lib/textDiff';
+import type { CaptionSendTarget } from './CaptionSendConfirm';
 import { addManualFeedback, applyFeedbackAsCaption, removeFeedback, sendCaptionReview } from '../lib/captionReviewClient';
 
 /** 狀態標籤的顏色。跟文案頁業主看到的顏色同一套：橘＝等業主、綠＝確認、紅＝業主要改 */
@@ -122,9 +123,10 @@ function HistoryItem({ who, at, before, after }: { who: string; at: string; befo
  * - `onApplyText`：有帶＝「用這段取代文案」只把文字放進編輯視窗的輸入框，由使用者自己按儲存；
  *   沒帶＝直接改資料庫。
  */
-export default function CaptionReviewPanel({ post, vendorName, unsaved = false, onApplyText }: {
+export default function CaptionReviewPanel({ post, vendor, unsaved = false, onApplyText }: {
   post: Post;
-  vendorName: string;
+  /** 要帶整個廠商（名稱＋群組＋是否開放業主審文案），送審視窗才知道會不會真的發給業主 */
+  vendor: CaptionSendTarget;
   unsaved?: boolean;
   onApplyText?: (text: string) => void;
 }) {
@@ -149,7 +151,7 @@ export default function CaptionReviewPanel({ post, vendorName, unsaved = false, 
 
       {post.status !== 'published' && (
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={!sendable} onClick={() => void sendCaptionReview([post], vendorName)}
+          <button type="button" disabled={!sendable} onClick={() => void sendCaptionReview([post], vendor)}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[14px] font-bold bg-[#5A5A40] text-white disabled:opacity-40 whitespace-nowrap">
             <Send size={14} /> {cr.sentAt ? '再送一次給業主' : '送業主審文案'}
           </button>

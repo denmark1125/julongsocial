@@ -41,6 +41,11 @@ export interface NotifyKindDef {
   priority: 1 | 2 | 3;
   /** 還沒做的（只佔位置，畫面顯示「規劃中」，不能切 live） */
   planned?: boolean;
+  /**
+   * 逐 IP 開放（12-02 業主審文案）：通知中心只有「關閉／依 IP 開放」，
+   * 真正發不發進客戶群組看廠商卡的勾選，沒勾的 IP 一律走測試（只發管理者）。見 resolvePerVendorMode。
+   */
+  perVendor?: boolean;
 }
 
 export const NOTIFY_KINDS: NotifyKindDef[] = [
@@ -54,7 +59,7 @@ export const NOTIFY_KINDS: NotifyKindDef[] = [
   { id: 'flow_event', target: 'owner', label: '製作進度即時通知', description: '跟「每日製作進度整理」同一類，但不等隔天，每有一支片送審或上傳就馬上推一則（兩個二選一）', audience: 'internal', recipientLabel: '管理者', whenLabel: '新片送審／上傳雲端時', defaultMode: 'personalSwitch', priority: 3 },
   { id: 'shoot_sync_alert', target: 'owner', label: 'TimeTree 同步失敗', description: '拍攝行事曆從 TimeTree 同步進系統時出錯，要人去看', audience: 'internal', recipientLabel: '管理者', whenLabel: '同步出錯時', defaultMode: 'personalSwitch', priority: 2 },
   // ── 業主審文案（2026-11-16）──
-  { id: 'caption_review', target: 'clientGroup', label: '業主審文案', description: '小編寫好文案按「送業主審文案」，客戶群組收到卡片：文案全文＋「文案 OK／要修改」按鈕，也能開網頁看整月排程', audience: 'client', recipientLabel: '該 IP 的客戶群組', whenLabel: '小編按「送業主審文案」時', defaultMode: 'test', priority: 1 },
+  { id: 'caption_review', target: 'clientGroup', label: '業主審文案', description: '小編寫好文案按「送業主審文案」，客戶群組收到卡片：文案全文＋「文案 OK／要修改」按鈕，也能開網頁看整月排程', audience: 'client', recipientLabel: '廠商卡有勾「開放業主審文案」的 IP 客戶群組（沒勾的只發管理者）', whenLabel: '小編按「送業主審文案」時', defaultMode: 'test', priority: 1, perVendor: true },
   { id: 'caption_feedback', target: 'staff', label: '業主對文案有意見', description: '業主按了「要修改」或在文案頁改了字，通知送審的那位小編（業主按 OK 不通知）', audience: 'internal', recipientLabel: '送審的小編', whenLabel: '業主按「要修改」／改字時', defaultMode: 'live', priority: 2 },
   // ── 規劃中（之後幾個階段做）──
   { id: 'air_notice', target: 'clientGroup', label: '上片通知', description: '片子確認上線後，通知客戶「影片已於幾點準時發布」', audience: 'client', recipientLabel: '該 IP 的客戶群組', whenLabel: '發布後確認上線＋緩衝 10 分鐘', defaultMode: 'test', priority: 1, planned: true },
@@ -81,6 +86,16 @@ export function resolveNotifyMode(kindId: string, rules: NotifyRules | null | un
     || (def.defaultMode === 'personalSwitch' ? (personalSwitchOn ? 'live' : 'off') : def.defaultMode);
   if (def.planned && base === 'live') return 'test';
   return base;
+}
+
+/**
+ * 逐 IP 開放的通知（perVendor）實際模式：總開關關掉＝全部不發；
+ * 其餘看這個 IP 有沒有在廠商卡勾「開放」——有勾＝正式發進客戶群組，沒勾＝測試（只發管理者）。
+ * 總開關存成 test 或舊的 live 都當成「依 IP 開放」，避免一切正式就一次開給所有綁了群組的 IP。
+ */
+export function resolvePerVendorMode(globalMode: NotifyMode, vendorOpen: boolean): NotifyMode {
+  if (globalMode === 'off') return 'off';
+  return vendorOpen ? 'live' : 'test';
 }
 
 export const NOTIFY_MODE_LABEL: Record<NotifyMode, string> = { off: '關閉', test: '測試（只發管理者）', live: '正式' };

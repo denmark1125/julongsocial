@@ -27,7 +27,7 @@ import { loadClientPortalData } from "./src/lib/clientPortalData.js";
 import { isBookingChange, isShootUpcoming, planShootSync, toCalendarEvent, type TimetreeShootChange } from "./src/lib/shootSync.js";
 import { buildCheckPlan, runPublishAudit } from "./src/lib/publishAuditJob.js";
 import { lastShootDate } from "./src/lib/lastShoot.js";
-import { NOTIFY_KIND_MAP, resolveNotifyMode, type NotifyMode, type NotifyRules } from "./src/lib/notify/kinds.js";
+import { NOTIFY_KIND_MAP, resolveNotifyMode, resolvePerVendorMode, type NotifyMode, type NotifyRules } from "./src/lib/notify/kinds.js";
 import { textToFlex, finalizeMessages, type FlexOptions } from "./src/lib/notify/flexCard.js";
 import { chaseMessage, chaseTimeFor, directAssetId, pickChases, type ChaseItem, type ChasePost } from "./src/lib/notify/reviewChase.js";
 import { taipeiDay, taipeiTime } from "./src/lib/publishAudit.js";
@@ -2437,9 +2437,11 @@ app.post("/api/posts/caption-review/send", async (req, res) => {
       `${captionDateLabel(p.scheduledAt)} ${p.title || ''}\n${p.content || ''}`).join('\n\n────\n\n')).slice(0, 4500)
       + `\n\n確認或修改請開：${base}/c/${token}`;
     const r = await notify("caption_review", [{ type: "group", id: String(vendor.clientLineGroupId), label: `客戶群組（${vendor.name || ''}）` }],
-      messages, `${vendor.name || ''}：${posts.length} 篇文案送業主確認`);
+      messages, `${vendor.name || ''}：${posts.length} 篇文案送業主確認`, { vendorOpen: vendor.captionReviewOpen === true });
     if (r.mode === 'off') return res.status(409).json({ error: "「業主審文案」通知目前是關閉的，請到「LINE 串接管理 → 通知規則」打開" });
     if (!r.sent) return res.status(502).json({ error: "LINE 沒有發出去，請到通知中心看原因" });
+    // 測試（這個 IP 還沒開放）：卡片只到管理者，業主根本沒看到 → 貼文不標「已送審」，免得以為在等業主
+    if (r.mode === 'test') return res.json({ ok: true, mode: r.mode, count: posts.length });
 
     const now = new Date().toISOString();
     const batch = adminDb.batch();
@@ -2816,9 +2818,12 @@ async function groupMemberCount(groupId: string): Promise<number> {
  * - live：照 targets 發
  * 有發的每次都寫一筆 notificationLogs（發給誰、成功沒、扣幾則），通知中心頁看得到。
  */
-async function notify(kind: string, targets: NotifyTarget[], messages: any[], summary: string): Promise<{ mode: NotifyMode; sent: number; units: number }> {
+async function notify(kind: string, targets: NotifyTarget[], messages: any[], summary: string,
+  opts: { vendorOpen?: boolean } = {}): Promise<{ mode: NotifyMode; sent: number; units: number }> {
   const def = NOTIFY_KIND_MAP.get(kind);
-  const mode = resolveNotifyMode(kind, await getNotifyRules(), personalPushEnabled());
+  const globalMode = resolveNotifyMode(kind, await getNotifyRules(), personalPushEnabled());
+  // 逐 IP 開放的通知（業主審文案）：廠商卡有勾才正式發，沒勾＝測試
+  const mode = def?.perVendor ? resolvePerVendorMode(globalMode, Boolean(opts.vendorOpen)) : globalMode;
   if (mode === "off" || !def) return { mode, sent: 0, units: 0 };
   let actual = targets;
   let msgs = messages;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NOTIFY_KINDS, resolveNotifyMode } from '../notify/kinds';
+import { NOTIFY_KINDS, resolveNotifyMode, resolvePerVendorMode } from '../notify/kinds';
 
 describe('通知中心規則', () => {
   it('搬家不改行為：剪輯群組照發、發布稽核照發', () => {
@@ -34,5 +34,15 @@ describe('通知中心規則', () => {
     for (const k of NOTIFY_KINDS.filter(k => k.audience === 'client')) {
       expect(k.defaultMode === 'live').toBe(false);
     }
+  });
+
+  it('業主審文案逐 IP 開放：總開關關＝全停；其餘只有廠商卡勾了才正式發', () => {
+    expect(NOTIFY_KINDS.find(k => k.id === 'caption_review')?.perVendor).toBe(true);
+    expect(resolvePerVendorMode('off', true)).toBe('off');
+    expect(resolvePerVendorMode('test', true)).toBe('live');
+    expect(resolvePerVendorMode('test', false)).toBe('test');
+    // 舊的總開關若被切成正式，也不會一次開給所有綁了群組的 IP
+    expect(resolvePerVendorMode('live', false)).toBe('test');
+    expect(resolvePerVendorMode('live', true)).toBe('live');
   });
 });

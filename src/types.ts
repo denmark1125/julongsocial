@@ -437,6 +437,11 @@ export interface Vendor {
    * 列在這裡的平台：發布稽核、發布前檢查、日報都跳過，畫面寫「發在個人帳號，系統不查」。
    */
   auditSkipPlatforms?: string[];
+  /**
+   * 業主審文案逐 IP 開放（12-02）：true＝小編按飛機會正式發進這個 IP 的客戶群組；
+   * 沒勾＝測試（卡片只發管理者、貼文不標已送審）。見 src/lib/notify/kinds.ts resolvePerVendorMode。
+   */
+  captionReviewOpen?: boolean;
   defaultPlatforms?: VendorDefaultPlatforms; // 這個 IP 預設的發布平台（依內容形式分開），新增貼文時自動帶入；見 VendorDefaultPlatforms
   status?: 'active' | 'paused' | 'ended'; // 不填視同 active
   pausedUntil?: string;     // YYYY-MM-DD，冷凍期預計恢復日（僅 status='paused' 時有意義）
