@@ -180,10 +180,12 @@ ${extra}。` : ''}
   const [feeEdit, setFeeEdit] = useState<FeeForm | null>(null);
   const feeRules = useEditorFeeRules(canManage ? 'all' : null);
   const openFee = (e: Editor) => {
-    const r = customFeeRule(feeRules[e.id!]) || DEFAULT_FEE_RULE;
+    // 12-02 使用者：沒特別分秒數就只填一個金額 → 還沒設過的人一打開就是「單一金額」，分級要另外點開
+    const own = customFeeRule(feeRules[e.id!]);
+    const r = own || DEFAULT_FEE_RULE;
     const tiers = r.mode === 'tiers' ? r.tiers : DEFAULT_FEE_RULE.mode === 'tiers' ? DEFAULT_FEE_RULE.tiers : [];
     setFeeEdit({
-      id: e.id!, mode: r.mode,
+      id: e.id!, mode: own ? own.mode : 'fixed',
       amount: r.mode === 'fixed' ? String(r.amount) : '',
       tiers: tiers.slice(0, -1).map(t => ({ sec: String(t.maxSeconds), amt: String(t.amount) })),
       top: String(tiers[tiers.length - 1]?.amount ?? ''),
@@ -230,16 +232,11 @@ ${extra}。` : ''}
     const set = (patch: Partial<FeeForm>) => setFeeEdit({ ...f, ...patch });
     return (
       <div className="mt-2 p-3 bg-white rounded-xl border border-black/10 space-y-2 text-sm">
-        <div className="flex gap-4">
-          {(['tiers', 'fixed'] as const).map(m => (
-            <label key={m} className="flex items-center gap-1.5 font-bold text-gray-700 whitespace-nowrap cursor-pointer">
-              <input type="radio" checked={f.mode === m} onChange={() => set({ mode: m })} />
-              {m === 'tiers' ? '照秒數分級' : '每支固定金額'}
-            </label>
-          ))}
-        </div>
         {f.mode === 'fixed' ? (
-          <div className="flex items-center gap-2 whitespace-nowrap">每支 {numInput(f.amount, v => set({ amount: v }), 'w-24')} 元</div>
+          <div className="flex items-center gap-3 whitespace-nowrap">
+            <span className="flex items-center gap-2">每支 {numInput(f.amount, v => set({ amount: v }), 'w-24')} 元</span>
+            <button type="button" onClick={() => set({ mode: 'tiers' })} className="font-bold text-[#5A5A40] hover:underline">要照秒數分級？</button>
+          </div>
         ) : (
           <div className="space-y-1.5">
             {f.tiers.map((t, i) => (
@@ -254,7 +251,10 @@ ${extra}。` : ''}
               <span>{f.tiers.length ? `${f.tiers[f.tiers.length - 1].sec || '?'} 秒以上` : '不分長度'}</span>
               {numInput(f.top, v => set({ top: v }))} 元
             </div>
-            <button type="button" onClick={() => set({ tiers: [...f.tiers, { sec: '', amt: '' }] })} className="font-bold text-[#5A5A40] hover:underline">＋ 加一級</button>
+            <div className="flex items-center gap-4">
+              <button type="button" onClick={() => set({ tiers: [...f.tiers, { sec: '', amt: '' }] })} className="font-bold text-[#5A5A40] hover:underline">＋ 加一級</button>
+              <button type="button" onClick={() => set({ mode: 'fixed' })} className="font-bold text-gray-500 hover:underline">改回單一金額</button>
+            </div>
           </div>
         )}
         <p className="text-[13px] text-gray-500">改了只影響之後送審的片；已送審、已請款的金額不會變（要改請到應付對帳逐支調）。</p>
