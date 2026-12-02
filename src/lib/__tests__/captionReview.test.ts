@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildCaptionReviewMessage, buildCaptionReviewMessages, canSendCaption, captionDateLabel, captionPostbackData,
-  captionStatus, parseCaptionPostback, shiftMonth, isMonthKey, CAPTION_CARDS_MAX,
+  captionStatus, parseCaptionPostback, shiftMonth, isMonthKey, CAPTION_CARDS_MAX, captionCoverFileId, captionPreviewToken,
 } from '../captionReview';
 
 const post = (over: any = {}) => ({ id: 'p1', title: '農三代的學習之路', content: '其實經營農場真的沒那麼簡單！\n#又生農場', status: 'draft', scheduledAt: '2026-11-14T20:00', platforms: ['IG', 'FB'], clientConfirmed: false, ...over });
@@ -126,5 +126,37 @@ describe('月份', () => {
     expect(isMonthKey('2026-11')).toBe(true);
     expect(isMonthKey('2026-13')).toBe(false);
     expect(isMonthKey('../x')).toBe(false);
+  });
+});
+
+describe('文案卡片封面＋看影片（12-02）', () => {
+  it('封面檔：成片夾 → 送客戶副本 → 審片檔 → 舊片單檔連結；資料夾連結不算', () => {
+    expect(captionCoverFileId({ finishedFiles: [{ id: 'F1' }, { id: 'F2' }], reviewFiles: [{ fileId: 'R1' }] })).toBe('F2');
+    expect(captionCoverFileId({ clientCopies: [{ id: 'C1' }], reviewFiles: [{ fileId: 'R1' }] })).toBe('C1');
+    expect(captionCoverFileId({ reviewFiles: [{ fileId: 'R1' }, { fileId: 'R2' }] })).toBe('R2');
+    expect(captionCoverFileId({ url: 'https://drive.google.com/file/d/abc-DEF_1/view?usp=x' })).toBe('abc-DEF_1');
+    expect(captionCoverFileId({ url: 'https://drive.google.com/drive/folders/xyz' })).toBeNull();
+    expect(captionCoverFileId(null)).toBeNull();
+  });
+
+  it('看影片：預覽頁還放得出來才給（R2 還在，或業主還沒通過）', () => {
+    expect(captionPreviewToken({ flowStage: 'client_review', reviewFiles: [{ previewToken: 't1', fileId: 'R' }] })).toBe('t1');
+    expect(captionPreviewToken({ flowStage: 'to_upload', reviewFiles: [{ previewToken: 't1', r2Key: 'k' }] })).toBe('t1');
+    expect(captionPreviewToken({ flowStage: 'ready', reviewFiles: [{ previewToken: 't1', fileId: 'R' }] })).toBeNull();
+    expect(captionPreviewToken({ clientApprovedAt: '2026-12-01', reviewFiles: [{ previewToken: 't1' }] })).toBeNull();
+    expect(captionPreviewToken({ finishedFiles: [{ id: 'F' }] })).toBeNull();
+  });
+
+  it('有封面：片名左邊放小圖；有影片多一顆「看影片」；沒片跟以前一樣', () => {
+    const withCover = JSON.stringify(buildCaptionReviewMessage([card({ coverUrl: 'https://x.test/c/tok/cover/a1?f=F', videoUrl: 'https://x.test/v/t1' })]));
+    expect(withCover).toContain('"type":"image"');
+    expect(withCover).toContain('https://x.test/c/tok/cover/a1?f=F');
+    expect(withCover).toContain('▶ 看影片');
+    const coverOnly = JSON.stringify(buildCaptionReviewMessage([card({ coverUrl: 'https://x.test/c/tok/cover/a1' })]));
+    expect(coverOnly).toContain('"type":"image"');
+    expect(coverOnly).not.toContain('看影片');
+    const plain = JSON.stringify(buildCaptionReviewMessage([card()]));
+    expect(plain).not.toContain('"type":"image"');
+    expect(plain).not.toContain('看影片');
   });
 });

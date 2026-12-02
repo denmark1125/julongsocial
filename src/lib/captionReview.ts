@@ -141,6 +141,34 @@ export interface CaptionCardInfo {
   sendCount?: number;
   /** 文案頁上這一篇的網址 */
   pageUrl: string;
+  /** 影片封面小圖（有掛片、雲端已產好縮圖才有）。12-02：業主靠封面認是哪支片 */
+  coverUrl?: string;
+  /** 「看影片」按鈕（只有審片預覽頁還放得出來時才有） */
+  videoUrl?: string;
+}
+
+/**
+ * 這支片拿來當封面的雲端檔：成片夾的檔 → 送客戶夾的副本 → 最新一版審片檔 → 舊片的單一檔案連結。
+ * 優先序跟 src/lib/finishedLink.ts 一樣（那支在瀏覽器跑，這支給後端）。
+ */
+export function captionCoverFileId(a: any): string | null {
+  if (!a) return null;
+  const last = (xs: any[] | undefined) => (Array.isArray(xs) && xs.length ? xs[xs.length - 1] : null);
+  const id = last(a.finishedFiles)?.id || last(a.clientCopies)?.id || last(a.reviewFiles)?.fileId
+    || String(a.url || '').match(/drive\.google\.com\/file\/d\/([\w-]+)/)?.[1];
+  return id ? String(id) : null;
+}
+
+/**
+ * 「看影片」：審片預覽頁 /v/<代碼> 還能播才給。
+ * 預覽頁播的是 R2 那份（片定案上傳雲端就刪）或審核區的檔（業主通過就關掉公開連結），
+ * 所以 R2 還在、或業主還沒通過，才放得出來；其他情況只放封面，不給一顆點了看不到的按鈕。
+ */
+export function captionPreviewToken(a: any): string | null {
+  const rev = Array.isArray(a?.reviewFiles) && a.reviewFiles.length ? a.reviewFiles[a.reviewFiles.length - 1] : null;
+  if (!rev?.previewToken) return null;
+  const approved = !!a.clientApprovedAt || ['to_upload', 'ready'].includes(String(a.flowStage || ''));
+  return rev.r2Key || !approved ? String(rev.previewToken) : null;
 }
 
 const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
@@ -165,7 +193,15 @@ function captionBubble(info: CaptionCardInfo) {
     body: {
       type: 'box', layout: 'vertical', paddingAll: '18px', paddingBottom: '8px',
       contents: [
-        { type: 'text', text: info.title || '(未命名)', weight: 'bold', size: 'lg', wrap: true, color: '#1F1F1A' },
+        // 有封面：左邊小圖、右邊片名（業主靠封面認片，12-02）；沒片就跟以前一樣只有片名
+        info.coverUrl
+          ? { type: 'box', layout: 'horizontal', spacing: 'lg', contents: [
+              { type: 'box', layout: 'vertical', width: '84px', flex: 0, cornerRadius: '8px', backgroundColor: '#E8E6DC',
+                contents: [{ type: 'image', url: info.coverUrl, size: 'full', aspectRatio: '3:4', aspectMode: 'cover',
+                  ...(info.videoUrl ? { action: { type: 'uri', label: '看影片', uri: info.videoUrl } } : {}) }] },
+              { type: 'text', text: info.title || '(未命名)', weight: 'bold', size: 'lg', wrap: true, color: '#1F1F1A', gravity: 'center', flex: 1 },
+            ] }
+          : { type: 'text', text: info.title || '(未命名)', weight: 'bold', size: 'lg', wrap: true, color: '#1F1F1A' },
         { type: 'box', layout: 'vertical', margin: 'lg', backgroundColor: '#F6F5EF', cornerRadius: '10px', paddingAll: '14px',
           contents: [{ type: 'text', text: full, size: 'md', color: '#33332B', wrap: true, lineSpacing: '6px' }] },
         { type: 'text', text: '文案確認後，我們才會排程發布。要改字或留言，請按「我要修改」到網頁上操作。', size: 'xs', color: '#8A8A7A', wrap: true, margin: 'lg' },
@@ -180,6 +216,8 @@ function captionBubble(info: CaptionCardInfo) {
         // 改文案一律到網頁（11-18 使用者：LINE 卡片的字不能複製；「按要修改後 10 分鐘內的話收成意見」業主跟別人聊天會錯亂）
         { type: 'button', style: 'secondary', height: 'sm',
           action: { type: 'uri', label: '✏️ 我要修改（改字或留言）', uri: info.pageUrl } },
+        ...(info.videoUrl ? [{ type: 'button', style: 'link', height: 'sm',
+          action: { type: 'uri', label: '▶ 看影片', uri: info.videoUrl } }] : []),
       ],
     },
   };

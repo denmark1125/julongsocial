@@ -307,6 +307,21 @@ export async function createResumableSession(opts: {
   return location;
 }
 
+/**
+ * 影片封面縮圖（12-02 業主審文案卡片用）：Google 雲端處理完影片會自己產一張縮圖（通常是開頭畫面）。
+ * thumbnailLink 是短效網址、要帶權杖才拿得到，所以由後端拿圖片本體轉給 LINE，不把網址交出去。
+ * 還沒產好（剛上傳）或不是影片 → null。全範圍 token。
+ */
+export async function getThumbnailFull(fileId: string, sizePx = 640): Promise<{ bytes: Buffer; contentType: string } | null> {
+  const token = await getFullAccessToken();
+  const f = await driveFetch(`/files/${encodeURIComponent(fileId)}?fields=thumbnailLink,hasThumbnail&supportsAllDrives=true`, {}, token);
+  if (!f?.thumbnailLink) return null;
+  const url = String(f.thumbnailLink).replace(/=s\d+$/, `=s${sizePx}`);
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!r.ok) return null;
+  return { bytes: Buffer.from(await r.arrayBuffer()), contentType: r.headers.get('content-type') || 'image/jpeg' };
+}
+
 /** 讀一個檔案的基本資料＋影片長度（全範圍 token：審核區的檔案用） */
 export async function getFileFull(fileId: string): Promise<DriveFileInfo & { durationSec?: number }> {
   const token = await getFullAccessToken();

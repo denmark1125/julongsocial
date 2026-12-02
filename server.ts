@@ -17,11 +17,11 @@ import { getAvailableVideoAssets, getOwedVideoCount, getVideoStockAlert, hasVide
 // 交棒狀態的判定要跟前端同一份，不然推播說的「目前狀態」會跟畫面上不一致
 import { deriveFlowStage, FLOW_STAGE_LABEL } from "./src/types.js";
 import { vendorEditorIds, vendorIdsForEditor } from "./src/lib/editorRoster.js";
-import { isDriveConfigured, getQuota, ensureFolder, ensureBatchFolder, sanitizeFolderName, ensureFileParent, getFile, getAccessToken, deleteFilePermanently, renameFile, copyFile, listFolderFiles, createResumableSession, getFileFull, moveFileFull, fetchFileRange, setAnyoneReader, removePermission, isFullDriveConfigured, DriveNotConfiguredError } from "./src/lib/googleDrive.js";
+import { isDriveConfigured, getQuota, ensureFolder, ensureBatchFolder, sanitizeFolderName, ensureFileParent, getFile, getAccessToken, deleteFilePermanently, renameFile, copyFile, listFolderFiles, createResumableSession, getFileFull, moveFileFull, fetchFileRange, getThumbnailFull, setAnyoneReader, removePermission, isFullDriveConfigured, DriveNotConfiguredError } from "./src/lib/googleDrive.js";
 import { summarizeFolder } from "./src/lib/rawFolder.js";
 import { buildPendingListMessage, buildReminderMessage, buildReviewNotifyMessage, isPendingQuery, listPendingReviews, pickReviewReminders } from "./src/lib/lineReviewNotify.js";
 import { BROLL_FOLDER_NAME, driveFolderIdFromUrl } from "./src/lib/driveNaming.js";
-import { buildCaptionReviewMessages, canSendCaption, captionDateLabel, captionReplyText, isMonthKey, parseCaptionPostback, CAPTION_CARDS_MAX, CAPTION_MAX_LEN } from "./src/lib/captionReview.js";
+import { buildCaptionReviewMessages, canSendCaption, captionCoverFileId, captionPreviewToken, captionDateLabel, captionReplyText, isMonthKey, parseCaptionPostback, CAPTION_CARDS_MAX, CAPTION_MAX_LEN } from "./src/lib/captionReview.js";
 import { diffSummaryLines } from "./src/lib/textDiff.js";
 import { loadClientPortalData } from "./src/lib/clientPortalData.js";
 import { isBookingChange, isShootUpcoming, planShootSync, toCalendarEvent, type TimetreeShootChange } from "./src/lib/shootSync.js";
@@ -2406,6 +2406,39 @@ async function notifyCaptionFeedback(post: any, what: string) {
   }
 }
 
+/** 這篇貼文掛的片：直接掛（assetId）或排上片日指過來（asset.plannedPostId），同 clientPortalData */
+async function captionAssetOfPost(p: any): Promise<any | null> {
+  if (p.assetId && p.assetId !== 'to_be_added') {
+    const s = await adminDb.collection("assets").doc(String(p.assetId)).get();
+    if (s.exists) return { id: s.id, ...s.data() };
+  }
+  const q = await adminDb.collection("assets").where("plannedPostId", "==", String(p.id)).limit(3).get();
+  const d = q.docs.find((x: any) => !x.data()?.voidedAt);
+  return d ? { id: d.id, ...d.data() } : null;
+}
+
+/**
+ * 文案卡片的封面小圖＋「看影片」（12-02）。沒掛片、雲端還沒產好縮圖 → 什麼都不給，卡片照舊只有片名。
+ * 封面網址走自己的 /c/<代碼>/cover/<素材>，?f= 帶檔案 id 前幾碼：片換了版本網址就不同，LINE 不會拿到舊圖。
+ */
+async function captionCardMedia(p: any, token: string, base: string): Promise<{ coverUrl?: string; videoUrl?: string }> {
+  try {
+    const a = await captionAssetOfPost(p);
+    const fileId = captionCoverFileId(a);
+    if (!a || !fileId || !isFullDriveConfigured()) return {};
+    const thumb = await getThumbnailFull(fileId, 64); // 先確認雲端已經有縮圖（小張就好）
+    if (!thumb) return {};
+    const preview = captionPreviewToken(a);
+    return {
+      coverUrl: `${base}/c/${token}/cover/${a.id}?f=${encodeURIComponent(fileId.slice(0, 10))}`,
+      ...(preview ? { videoUrl: `${base}/v/${preview}` } : {}),
+    };
+  } catch (e: any) {
+    console.error("caption card media failed:", e?.message);
+    return {};
+  }
+}
+
 app.post("/api/posts/caption-review/send", async (req, res) => {
   try {
     const me = await requireUser(req);
@@ -2427,10 +2460,12 @@ app.post("/api/posts/caption-review/send", async (req, res) => {
 
     const token = await ensureCaptionToken(vendorId);
     const base = PUBLIC_BASE_URL;
-    const messages: any[] = buildCaptionReviewMessages(posts.map(p => ({
+    const media = await Promise.all(posts.map(p => captionCardMedia(p, token, base)));
+    const messages: any[] = buildCaptionReviewMessages(posts.map((p, i) => ({
       postId: p.id, vendorName: vendor.name || '', title: p.title || '', content: p.content || '',
       scheduledAt: p.scheduledAt, platforms: p.platforms, sendCount: (p.captionReview?.sendCount || 0) + 1,
       pageUrl: `${base}/c/${token}?m=${captionPostMonth(p)}&p=${p.id}`,
+      ...media[i],
     })));
     // 卡片被 LINE 拒絕時 notify() 會改發這段純文字（沒有按鈕，但文案與連結都還在）
     messages[0]._fallbackText = (`文案確認｜${vendor.name || ''}\n\n` + posts.map(p =>
@@ -2592,6 +2627,27 @@ app.get("/c/:token/data", async (req, res) => {
   } catch (e: any) {
     console.error("client portal data failed:", e?.message);
     return res.status(502).json({ error: '資料暫時讀不到，請稍後再試' });
+  }
+});
+
+/**
+ * 文案卡片上的封面小圖（12-02）。LINE 開卡片時來拿；只認這個 IP 的固定代碼＋這個 IP 的片。
+ * 圖片從雲端縮圖轉出來，CDN 快取一週（一張約幾十 KB，不會吃流量）。
+ */
+app.get("/c/:token/cover/:assetId", async (req, res) => {
+  try {
+    const link = await adminDb.collection(CAPTION_LINKS).doc(String(req.params.token)).get();
+    if (!link.exists) return res.status(404).end();
+    const snap = await adminDb.collection("assets").doc(String(req.params.assetId)).get();
+    if (!snap.exists || snap.data()?.vendorId !== link.data()?.vendorId) return res.status(404).end();
+    const fileId = captionCoverFileId({ id: snap.id, ...snap.data() });
+    const thumb = fileId && isFullDriveConfigured() ? await getThumbnailFull(fileId, 640) : null;
+    if (!thumb) return res.status(404).end();
+    return res.status(200).type(thumb.contentType)
+      .set('Cache-Control', 'public, max-age=604800, s-maxage=604800').send(thumb.bytes);
+  } catch (e: any) {
+    console.error("caption cover failed:", e?.message);
+    return res.status(502).end();
   }
 });
 
