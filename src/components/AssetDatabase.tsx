@@ -718,9 +718,13 @@ export default function AssetDatabase() {
       : toInternal
         ? '改成內部剪輯後，外包剪輯師的工作台不會再出現這支片。'
         : `改派後 ${fromName} 會看不到這支片。`;
+    // 12-02：送審時就把金額寫進 editorFee（照當時那位剪輯師的價錢）。改派不會自動換價，提醒主管去應付對帳調
+    const feeNote = !toInternal && typeof asset.editorFee === 'number'
+      ? `\n\n這支剪輯費目前是 ${asset.editorFee} 元（送審時照原本的人的價錢），金額不會自動換，要調請到「應付對帳」。`
+      : '';
     if (!window.confirm(`把「${asset.title}」從 ${fromName} 改成 ${toName}？
 
-${after}`)) return;
+${after}${feeNote}`)) return;
 
     try {
       const entry = {

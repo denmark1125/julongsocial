@@ -1063,7 +1063,7 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
             <p className="mt-1 text-xs text-gray-500">
               目前 {money(getAssetFee(feeAsset))}
               {feeAsset.durationTier ? `（${DURATION_TIER_LABEL[feeAsset.durationTier]}）`
-                : typeof feeAsset.editorFee === 'number' ? '（自訂金額）' : '（舊素材，沒有分級）'}
+                : typeof feeAsset.editorFee === 'number' ? '（已定金額）' : '（舊素材，沒有分級）'}
             </p>
 
             {(() => {

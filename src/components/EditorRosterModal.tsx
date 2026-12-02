@@ -197,7 +197,11 @@ ${extra}。` : ''}
   const saveFeeRule = async (reset = false) => {
     if (!feeEdit) return;
     const rule = feeFromForm(feeEdit);
-    const err = reset ? null : (feeEdit.mode === 'fixed' && feeEdit.amount.trim() === '' ? '請填金額' : feeRuleError(rule));
+    // ⚠️ Number('') 是 0：空白格子不擋的話會存成 0 元，所以先檢查每一格都有填
+    const blank = feeEdit.mode === 'fixed'
+      ? feeEdit.amount.trim() === ''
+      : feeEdit.top.trim() === '' || feeEdit.tiers.some(t => t.sec.trim() === '' || t.amt.trim() === '');
+    const err = reset ? null : blank ? '每一格都要填' : feeRuleError(rule);
     if (err) { toast.error(err); return; }
     setBusy(true);
     try {
