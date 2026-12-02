@@ -1372,7 +1372,7 @@ export default function VendorManagement() {
                       />
                       <span>
                         <span className="block text-sm font-bold text-gray-700">開放業主審文案</span>
-                        <span className="block text-[13px] text-gray-400">勾選＝小編按「送業主審文案」，卡片會發進這個 IP 的客戶 LINE 群組。不勾＝只發測試卡片給管理者，業主收不到。</span>
+                        <span className="block text-[13px] text-gray-400">勾選＝小編按「送業主審文案」，卡片發進這個 IP 的客戶 LINE 群組。不勾＝只發測試卡片給管理者。</span>
                       </span>
                     </label>
                   </div>
