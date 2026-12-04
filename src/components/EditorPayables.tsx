@@ -1071,7 +1071,7 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
               const eid = getBillableEditorId(feeAsset, vendors);
               const rule = effectiveFeeRule(eid ? feeRules[eid] : null);
               return <>
-                <p className="mt-5 text-sm font-bold text-gray-700">照 {editorName(eid || '')} 的計價（{describeFeeRule(rule)}{customFeeRule(eid ? feeRules[eid] : null) ? '' : '，公司預設'}）</p>
+                <p className="mt-5 text-sm font-bold text-gray-700">照 {editorName(eid || '')} 的計價（{describeFeeRule(rule)}）</p>
                 <div className="mt-2 grid grid-cols-2 gap-3">
                   {feeChoices(rule).map(c => (
                     <button key={c.key} type="button" disabled={!!busyId}

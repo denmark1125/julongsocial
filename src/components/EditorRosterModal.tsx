@@ -228,7 +228,7 @@ ${extra}。` : ''}
     if (feeEdit?.id !== e.id) return (
       <div className="flex items-center gap-2 mt-1 text-[13px] text-gray-500">
         <span className="shrink-0 font-bold whitespace-nowrap">剪輯費</span>
-        <span className="truncate">{describeFeeRule(rule || DEFAULT_FEE_RULE)}{rule ? '' : '（公司預設）'}</span>
+        <span className="truncate">{describeFeeRule(rule || DEFAULT_FEE_RULE)}</span>
         <button type="button" onClick={() => openFee(e)} className="shrink-0 font-bold text-[#5A5A40] hover:underline whitespace-nowrap">設定</button>
       </div>
     );
