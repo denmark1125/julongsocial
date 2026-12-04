@@ -160,3 +160,10 @@ describe('文案卡片封面＋看影片（12-02）', () => {
     expect(plain).not.toContain('看影片');
   });
 });
+
+describe('按 OK 不再替客戶發一句話（12-04）', () => {
+  it('OK 按鈕沒有 displayText，只留小助理的確認回覆', () => {
+    const m: any = buildCaptionReviewMessage([card()]);
+    expect(m.contents.footer.contents[0].action.displayText).toBeUndefined();
+  });
+});

@@ -178,7 +178,6 @@ function captionBubble(info: CaptionCardInfo) {
   // 時間是「預計」：文案確認之後才會排程發布（11-18 使用者：寫「20:00 發布」像已經定了）
   const sub = [when ? `預計 ${when} 上片` : '上片日未定', (info.platforms || []).join('／')].filter(Boolean).join('・');
   const full = String(info.content || '').trim();
-  const short = clip(info.title || '(未命名)', 20);
   return {
     type: 'bubble',
     size: 'mega',
@@ -212,7 +211,7 @@ function captionBubble(info: CaptionCardInfo) {
       type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '12px',
       contents: [
         { type: 'button', style: 'primary', color: '#2F9E5B', height: 'sm',
-          action: { type: 'postback', label: '✅ 文案確認，可以發布', data: captionPostbackData('ok', info.postId), displayText: `文案 OK：${when ? `${when} ` : ''}${short}` } },
+          action: { type: 'postback', label: '✅ 文案確認，可以發布', data: captionPostbackData('ok', info.postId) } }, // 12-04 拿掉 displayText：客戶一按群組就多一句「文案 OK…」，跟小助理的確認回覆重複；只留系統真的記下才發的那則
         // 改文案一律到網頁（11-18 使用者：LINE 卡片的字不能複製；「按要修改後 10 分鐘內的話收成意見」業主跟別人聊天會錯亂）
         { type: 'button', style: 'secondary', height: 'sm',
           action: { type: 'uri', label: '✏️ 我要修改（改字或留言）', uri: info.pageUrl } },
