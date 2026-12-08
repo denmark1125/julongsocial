@@ -191,13 +191,10 @@ export function buildShootConfirmMessage(info: ShootCardInfo) {
   if (b.expectedCount) rows.push(row('預計拍攝', `${b.expectedCount} 支`));
   // 第二次可能是當天（開拍前 3 小時）或前一晚 20:00（早上的拍攝），說法要分開
   const hint = info.round === 'first'
-    ? '敬請確認上述拍攝時間，
-並點選下方「確認」，謝謝您的配合。'
+    ? '敬請確認上述拍攝時間，\n並點選下方「確認」，謝謝您的配合。'
     : relativeDayLabel(b, info.now) === '今天'
-      ? '本公司團隊即將出發，
-敬請點選下方「確認」，謝謝您的配合。'
-      : '拍攝將於明日進行，
-敬請點選下方「確認」，以利行程安排。';
+      ? '本公司團隊即將出發，\n敬請點選下方「確認」，謝謝您的配合。'
+      : '拍攝將於明日進行，\n敬請點選下方「確認」，以利行程安排。';
   const bubble = {
     type: 'bubble',
     size: 'mega',
@@ -230,9 +227,7 @@ export function shootReplyText(
 ): string {
   const when = b ? shootWhenLabel(b) : '';
   switch (kind) {
-    case 'ok': return `已收到您的確認。
-拍攝時間：${when}
-感謝您的配合。`;
+    case 'ok': return `已收到您的確認。\n拍攝時間：${when}\n感謝您的配合。`;
     case 'already': return `${when} 之拍攝時間先前已確認，感謝您。`;
     case 'stale': return `此通知之拍攝時間已有異動，請以最新時間（${when}）為準。`;
     case 'gone': return '此場拍攝已取消或異動，請以最新通知為準。';
