@@ -1,4 +1,5 @@
 import { isShootDone, isShootUpcoming } from '../lib/shootSync';
+import { confirmBadge } from '../lib/shootConfirm';
 import React, { useEffect, useMemo, useState } from 'react';
 import { addDoc, collection, deleteDoc, doc, onSnapshot, query, updateDoc, where } from 'firebase/firestore';
 import { addDays, addMonths, endOfMonth, endOfWeek, format, isSameMonth, startOfMonth, startOfWeek } from 'date-fns';
@@ -46,6 +47,10 @@ type Draft = {
   crew: string;
   expectedCount: string;
   note: string;
+};
+
+const CONFIRM_TONE: Record<'green' | 'red' | 'amber' | 'gray', string> = {
+  green: 'bg-emerald-100 text-emerald-700', red: 'bg-red-100 text-red-700', amber: 'bg-amber-100 text-amber-700', gray: 'bg-gray-200 text-gray-600',
 };
 
 const emptyDraft = (date: string): Draft => ({ vendorId: '', scheduledDate: date, startTime: '', location: '', crew: '', expectedCount: '', note: '' });
@@ -345,6 +350,11 @@ export default function ShootCalendar() {
               <span className="font-bold truncate min-w-0 flex-1">{bookingLabel(b)}</span>
               {b.location && <span className="hidden sm:inline text-gray-500 whitespace-nowrap">{b.location}</span>}
               {b.crew && <span className="hidden sm:inline text-gray-400 whitespace-nowrap">{b.crew}</span>}
+              {(() => {
+                // 業主確認拍攝時間（12-08）：LINE 卡片發出去之後才有
+                const badge = confirmBadge(b as any);
+                return badge && <span className={cn('px-2 py-0.5 rounded-full text-[12px] font-bold whitespace-nowrap shrink-0', CONFIRM_TONE[badge.tone])}>{badge.label}</span>;
+              })()}
               <span className="text-[12px] text-gray-400 whitespace-nowrap">{b.timetreeUuid ? 'TimeTree' : '手動'}</span>
             </button>
           ))}

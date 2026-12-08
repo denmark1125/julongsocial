@@ -999,6 +999,8 @@ export interface ShootBooking {
   crew?: string; // 拍攝人員，例「Kai、Irene」；TimeTree 標題「-」後面是人名時自動帶入
   note?: string; // 拍攝內容／備註
   expectedCount?: number; // 預計拍幾支
+  /** 業主確認拍攝時間（2026-12-08，只由伺服器寫）。見 src/lib/shootConfirm.ts */
+  clientConfirm?: import('./lib/shootConfirm').ShootConfirmState;
 }
 
 // TimeTree 上「拍攝」以外、要顯示在拍攝行事曆的行程（諮詢／簽約／會議／數據分析，
