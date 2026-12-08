@@ -2279,7 +2279,7 @@ app.post("/api/webhook/line", async (req: any, res) => {
     } catch (e: any) {
       console.error("caption review LINE event failed", e?.message);
     }
-    // 拍攝時間確認（2026-12-08）：卡片上的「OK」「需要改時間」
+    // 拍攝時間通知（2026-12-08）：卡片上的「確認」
     try {
       if (await handleShootLineEvent(event)) continue;
     } catch (e: any) {
@@ -3606,20 +3606,10 @@ async function handleShootLineEvent(event: any): Promise<boolean> {
   const v = (await adminDb.collection("vendors").doc(String(b.vendorId)).get()).data() || {};
   const byName = await captionActorName(src);
   const now = new Date().toISOString();
-  if (pb.action === "ok") {
-    if (st.confirmedAt) { await reply(shootReplyText("already", b)); return true; }
-    await ref.update({ clientConfirm: { ...st, confirmedAt: now, confirmedByName: byName } });
-    await reply(shootReplyText("ok", b));
-    await notifyShootStaff(v, staffShootText("ok", v.name || "", b, byName), `${v.name || ""} 業主確認拍攝 ${slotOf(b)}`);
-    return true;
-  }
-  if (st.moveRequestedAt) { await reply(shootReplyText("move_again")); return true; }
-  // 按過 OK 又按要改時間：以後按的為準
-  const { confirmedAt: _c, confirmedByName: _n, ...rest } = st;
-  await ref.update({ clientConfirm: { ...rest, moveRequestedAt: now, moveRequestedByName: byName } });
-  const r = await notifyShootStaff(v, staffShootText("move", v.name || "", b, byName), `${v.name || ""} 業主要改拍攝時間 ${slotOf(b)}`);
-  const { names } = await userTargetsByUids(v.assignedUserIds || []);
-  await reply(shootReplyText("move", b, r.sent ? names.join("、") : ""));
+  if (st.confirmedAt) { await reply(shootReplyText("already", b)); return true; }
+  await ref.update({ clientConfirm: { ...st, confirmedAt: now, confirmedByName: byName } });
+  await reply(shootReplyText("ok", b));
+  await notifyShootStaff(v, staffShootText("ok", v.name || "", b, byName), `${v.name || ""} 業主確認拍攝 ${slotOf(b)}`);
   return true;
 }
 

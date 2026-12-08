@@ -44,10 +44,6 @@ describe('第二次：開拍前 3 小時', () => {
     const b = sent(bk(), '2026-12-09T12:00', { confirmedAt: 'x' });
     expect(dueRound(b, at('2026-12-10T11:00'))).toBeNull();
   });
-  it('業主按過要改時間也不再問（交給藏鏡人）', () => {
-    const b = sent(bk(), '2026-12-09T12:00', { moveRequestedAt: 'x' });
-    expect(dueRound(b, at('2026-12-10T11:00'))).toBeNull();
-  });
   it('第二次發過就不再發', () => {
     const b = sent(bk(), '2026-12-09T12:00', { secondSentAt: 'x' });
     expect(dueRound(b, at('2026-12-10T12:00'))).toBeNull();
@@ -85,12 +81,15 @@ describe('TimeTree 改時間＝新的一場', () => {
 
 describe('按鈕資料', () => {
   it('來回一致', () => {
-    const d = shootPostbackData('move', bk());
-    expect(d).toBe('shoot=move&b=b1&s=202612101400');
-    expect(parseShootPostback(d)).toEqual({ action: 'move', bookingId: 'b1', slot: '202612101400' });
+    const d = shootPostbackData(bk());
+    expect(d).toBe('shoot=ok&b=b1&s=202612101400');
+    expect(parseShootPostback(d)).toEqual({ action: 'ok', bookingId: 'b1', slot: '202612101400' });
+  });
+  it('不接受改時間（只能確認）', () => {
+    expect(parseShootPostback('shoot=move&b=b1&s=202612101400')).toBeNull();
   });
   it('整天的沒有時間碼', () => {
-    expect(parseShootPostback(shootPostbackData('ok', bk({ startTime: undefined })))?.slot).toBe('20261210');
+    expect(parseShootPostback(shootPostbackData(bk({ startTime: undefined })))?.slot).toBe('20261210');
   });
   it('不是拍攝的按鈕不接', () => {
     expect(parseShootPostback('cap=ok&p=abc')).toBeNull();
@@ -99,22 +98,23 @@ describe('按鈕資料', () => {
 });
 
 describe('卡片', () => {
-  it('有標題、時間、兩顆按鈕，空欄位不出現', () => {
+  it('有標題、時間、只有一顆確認按鈕，空欄位不出現', () => {
     const m: any = buildShootConfirmMessage({ booking: bk({ location: '台中店' }), vendorName: '大發超哥', round: 'first', now: at('2026-12-09T12:00') });
     const s = JSON.stringify(m);
-    expect(m.altText).toContain('大發超哥｜明天拍攝時間確認');
+    expect(m.altText).toContain('大發超哥｜拍攝時間通知');
     expect(s).toContain('12/10（四） 14:00');
     expect(s).toContain('台中店');
     expect(s).not.toContain('預計');
-    expect(m.contents.footer.contents).toHaveLength(2);
+    expect(m.contents.footer.contents).toHaveLength(1);
+    expect(s).not.toContain('改時間');
   });
-  it('第二次：前一晚發說「明天就要拍攝」，當天發說「準備出發」', () => {
+  it('第二次：前一晚發說「明日進行」，當天發說「即將出發」', () => {
     const night = JSON.stringify(buildShootConfirmMessage({ booking: bk({ startTime: '09:00' }), vendorName: 'X', round: 'second', now: at('2026-12-09T20:00') }));
-    expect(night).toContain('明天就要拍攝了');
-    expect(night).not.toContain('準備出發');
+    expect(night).toContain('拍攝將於明日進行');
+    expect(night).not.toContain('即將出發');
     const day = JSON.stringify(buildShootConfirmMessage({ booking: bk(), vendorName: 'X', round: 'second', now: at('2026-12-10T11:00') }));
-    expect(day).toContain('準備出發');
-    expect(day).toContain('今天拍攝再確認一次');
+    expect(day).toContain('即將出發');
+    expect(day).toContain('拍攝時間再次確認');
   });
   it('日期標籤', () => {
     expect(shootWhenLabel({ scheduledDate: '2026-12-13' })).toBe('12/13（日）');

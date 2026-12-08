@@ -4,7 +4,7 @@
  * 使用者定的規則：
  * - 拍攝前一天 12:00 發卡片到該 IP 的客戶群組，請業主按「OK」。
  * - 業主沒按 → 出發前再問一次（開拍前 3 小時；太早的話改成前一晚 20:00）。就這樣，不再追。
- * - 業主按「需要改時間」或有任何例外 → 通知該 IP 的藏鏡人（拿掉 PM 後例外一律給藏鏡人）。
+ * - 卡片只有「確認」一顆按鈕，不提供改時間（12-08 使用者）。業主按確認、或 IP 沒綁群組 → 通知該 IP 的藏鏡人。
  *
  * 觸發：審片 Worker 每個整點叫 /api/cron/publish-audit?mode=refresh，ERP 順便跑這支（不另開排程、不多花錢）。
  * 所以時間精度是「整點」：12:00 那一輪發第一次，之後每個整點看第二次到了沒。
@@ -27,8 +27,6 @@ export interface ShootConfirmState {
   secondSentAt?: string;
   confirmedAt?: string;
   confirmedByName?: string;
-  moveRequestedAt?: string;
-  moveRequestedByName?: string;
   /** 這個 IP 沒綁客戶群組，改通知藏鏡人自己去問（只通知一次） */
   noGroupNotifiedAt?: string;
 }
@@ -109,7 +107,7 @@ export function isQuietHour(now: Date): boolean {
 
 /**
  * 現在這一場要發哪一次（不用發回 null）。
- * 已確認／已要求改時間／已取消／已經開拍（或剩不到 30 分鐘）都不發。
+ * 已確認／已取消／已經開拍（或剩不到 30 分鐘）都不發。
  */
 export function dueRound(b: ShootBookingLike, now: Date): ReminderRound | null {
   if (b.status !== 'booked') return null;
@@ -117,7 +115,7 @@ export function dueRound(b: ShootBookingLike, now: Date): ReminderRound | null {
   if (startAt(b).getTime() - now.getTime() < TOO_LATE_MS) return null;
   if (isQuietHour(now)) return null;
   const s = stateFor(b);
-  if (s.confirmedAt || s.moveRequestedAt) return null;
+  if (s.confirmedAt) return null;
   if (!s.firstSentAt) return now >= firstDueAt(b) ? 'first' : null;
   if (s.secondSentAt) return null;
   if (now < secondDueAt(b)) return null;
@@ -149,15 +147,16 @@ export function relativeDayLabel(b: Pick<ShootBookingLike, 'scheduledDate'>, now
 
 /* ───────────── LINE 按鈕（postback） ───────────── */
 
-export type ShootPostback = { action: 'ok' | 'move'; bookingId: string; slot: string };
+// 12-08 使用者：只通知、請業主按確認，不提供改時間（避免客戶藉此改期）。卡片只有一顆「確認」。
+export type ShootPostback = { action: 'ok'; bookingId: string; slot: string };
 
-export function shootPostbackData(action: 'ok' | 'move', b: Pick<ShootBookingLike, 'id' | 'scheduledDate' | 'startTime'>): string {
-  return `shoot=${action}&b=${b.id}&s=${slotCode(b)}`;
+export function shootPostbackData(b: Pick<ShootBookingLike, 'id' | 'scheduledDate' | 'startTime'>): string {
+  return `shoot=ok&b=${b.id}&s=${slotCode(b)}`;
 }
 
 export function parseShootPostback(data: unknown): ShootPostback | null {
-  const m = /^shoot=(ok|move)&b=([A-Za-z0-9_-]{1,64})&s=(\d{8}(?:\d{4})?)$/.exec(String(data || ''));
-  return m ? { action: m[1] as 'ok' | 'move', bookingId: m[2], slot: m[3] } : null;
+  const m = /^shoot=ok&b=([A-Za-z0-9_-]{1,64})&s=(\d{8}(?:\d{4})?)$/.exec(String(data || ''));
+  return m ? { action: 'ok', bookingId: m[1], slot: m[2] } : null;
 }
 
 /* ───────────── LINE 卡片 ───────────── */
@@ -180,22 +179,22 @@ function row(label: string, value: string) {
   };
 }
 
+/** 12-08 使用者：對客戶的用語一律正式，不要口語 */
 export function buildShootConfirmMessage(info: ShootCardInfo) {
   const b = info.booking;
-  const rel = relativeDayLabel(b, info.now);
   const title = info.round === 'first'
-    ? `${info.vendorName}｜${rel || ''}拍攝時間確認`
-    : `${info.vendorName}｜${rel || ''}拍攝再確認一次`;
-  const rows = [row('時間', shootWhenLabel(b) + (hasStartTime(b) ? '' : '（時間另行通知）'))];
-  if (b.location) rows.push(row('地點', b.location));
-  if (b.crew) rows.push(row('拍攝', b.crew));
-  if (b.expectedCount) rows.push(row('預計', `${b.expectedCount} 支`));
+    ? `${info.vendorName}｜拍攝時間通知`
+    : `${info.vendorName}｜拍攝時間再次確認`;
+  const rows = [row('拍攝時間', shootWhenLabel(b) + (hasStartTime(b) ? '' : '（時間另行通知）'))];
+  if (b.location) rows.push(row('拍攝地點', b.location));
+  if (b.crew) rows.push(row('拍攝人員', b.crew));
+  if (b.expectedCount) rows.push(row('預計拍攝', `${b.expectedCount} 支`));
   // 第二次可能是當天（開拍前 3 小時）或前一晚 20:00（早上的拍攝），說法要分開
   const hint = info.round === 'first'
-    ? '時間沒問題請按「OK」；需要改時間請按下方按鈕，負責同事會跟您聯絡。'
-    : rel === '今天'
-      ? '我們準備出發了，麻煩按一下「OK」讓我們確認；需要改時間請按下方按鈕。'
-      : '明天就要拍攝了，麻煩按一下「OK」讓我們確認；需要改時間請按下方按鈕。';
+    ? '敬請確認上述拍攝時間，並點選下方「確認」按鈕，謝謝您的配合。'
+    : relativeDayLabel(b, info.now) === '今天'
+      ? '本公司團隊即將出發，敬請點選下方「確認」按鈕，謝謝您的配合。'
+      : '拍攝將於明日進行，敬請點選下方「確認」按鈕，以利本公司安排行程。';
   const bubble = {
     type: 'bubble',
     size: 'mega',
@@ -214,50 +213,44 @@ export function buildShootConfirmMessage(info: ShootCardInfo) {
       type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '12px',
       contents: [
         { type: 'button', style: 'primary', color: '#2F9E5B', height: 'sm',
-          action: { type: 'postback', label: '✅ OK，時間沒問題', data: shootPostbackData('ok', b) } },
-        { type: 'button', style: 'secondary', height: 'sm',
-          action: { type: 'postback', label: '🕒 需要改時間', data: shootPostbackData('move', b) } },
+          action: { type: 'postback', label: '確認', data: shootPostbackData(b) } },
       ],
     },
   };
   return { type: 'flex', altText: `${title}：${shootWhenLabel(b)}`, contents: bubble };
 }
 
-/** 按了按鈕之後機器人在群組回的話 */
+/** 按了按鈕之後機器人在群組回的話（正式用語） */
 export function shootReplyText(
-  kind: 'ok' | 'already' | 'move' | 'move_again' | 'stale' | 'gone' | 'past' | 'wrong_group',
-  b?: Pick<ShootBookingLike, 'scheduledDate' | 'startTime'>, who?: string,
+  kind: 'ok' | 'already' | 'stale' | 'gone' | 'past' | 'wrong_group',
+  b?: Pick<ShootBookingLike, 'scheduledDate' | 'startTime'>,
 ): string {
   const when = b ? shootWhenLabel(b) : '';
   switch (kind) {
-    case 'ok': return `收到！${when} 拍攝時間已確認，當天見。`;
-    case 'already': return `${when} 的拍攝時間先前已經確認過了，謝謝！`;
-    case 'move': return `收到，已通知${who ? `負責同事（${who}）` : '負責同事'}，會盡快跟您聯絡改時間。`;
-    case 'move_again': return `已經通知負責同事了，會盡快跟您聯絡，謝謝您的耐心。`;
-    case 'stale': return `這張卡片的拍攝時間已經變更，請以最新的時間（${when}）為準。`;
-    case 'gone': return '這場拍攝已經取消或改期了，請以最新通知為準；有問題請直接在群組告訴我們。';
-    case 'past': return '這場拍攝已經結束了，謝謝！';
-    case 'wrong_group': return '這張卡片不是這個群組的，按鈕在這裡沒有作用。';
+    case 'ok': return `已收到您的確認，拍攝時間為 ${when}，感謝您的配合。`;
+    case 'already': return `${when} 之拍攝時間先前已確認，感謝您。`;
+    case 'stale': return `此通知之拍攝時間已有異動，請以最新時間（${when}）為準。`;
+    case 'gone': return '此場拍攝已取消或異動，請以最新通知為準。';
+    case 'past': return '此場拍攝已完成，感謝您的配合。';
+    case 'wrong_group': return '此通知不屬於本群組，按鈕無法使用。';
   }
 }
 
 /** 給藏鏡人的通知文字（第一行是標題，給 textToFlex） */
 export function staffShootText(
-  kind: 'ok' | 'move' | 'no_group',
+  kind: 'ok' | 'no_group',
   vendorName: string, b: Pick<ShootBookingLike, 'scheduledDate' | 'startTime' | 'location'>, who?: string,
 ): string {
   const when = shootWhenLabel(b);
   switch (kind) {
-    case 'ok': return `✅ ${vendorName} 業主已確認拍攝時間\n時間：${when}${b.location ? `\n地點：${b.location}` : ''}\n按的人：${who || '業主'}`;
-    case 'move': return `⚠ ${vendorName} 業主要改拍攝時間\n原本：${when}\n按的人：${who || '業主'}\n請直接跟業主聯絡；改好後記得更新 TimeTree，系統會再發新的確認卡片`;
-    case 'no_group': return `⚠ ${vendorName} 還沒綁客戶群組\n拍攝：${when}\n系統沒辦法自動請業主確認，請自己跟業主確認時間（綁好群組後就會自動發）`;
+    case 'ok': return `✅ ${vendorName} 業主已確認拍攝時間\n時間：${when}${b.location ? `\n地點：${b.location}` : ''}\n確認者：${who || '業主'}`;
+    case 'no_group': return `⚠ ${vendorName} 尚未綁定客戶群組\n拍攝：${when}\n系統無法自動請業主確認，請自行與業主確認時間（綁定群組後即自動發送）`;
   }
 }
 
 /** 拍攝行事曆「接下來的拍攝」旁邊的小標籤（還沒發過確認就不顯示） */
 export function confirmBadge(b: ShootBookingLike): { label: string; tone: 'green' | 'red' | 'amber' | 'gray' } | null {
   const s = stateFor(b);
-  if (s.moveRequestedAt) return { label: '業主要改時間', tone: 'red' };
   if (s.confirmedAt) return { label: '業主已確認', tone: 'green' };
   if (s.secondSentAt) return { label: '問兩次未回', tone: 'amber' };
   if (s.firstSentAt) return { label: '等業主回覆', tone: 'gray' };
