@@ -190,9 +190,12 @@ export function buildShootConfirmMessage(info: ShootCardInfo) {
   if (b.location) rows.push(row('地點', b.location));
   if (b.crew) rows.push(row('拍攝', b.crew));
   if (b.expectedCount) rows.push(row('預計', `${b.expectedCount} 支`));
+  // 第二次可能是當天（開拍前 3 小時）或前一晚 20:00（早上的拍攝），說法要分開
   const hint = info.round === 'first'
     ? '時間沒問題請按「OK」；需要改時間請按下方按鈕，負責同事會跟您聯絡。'
-    : '我們準備出發了，麻煩按一下「OK」讓我們確認；需要改時間請按下方按鈕。';
+    : rel === '今天'
+      ? '我們準備出發了，麻煩按一下「OK」讓我們確認；需要改時間請按下方按鈕。'
+      : '明天就要拍攝了，麻煩按一下「OK」讓我們確認；需要改時間請按下方按鈕。';
   const bubble = {
     type: 'bubble',
     size: 'mega',

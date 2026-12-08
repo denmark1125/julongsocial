@@ -108,6 +108,14 @@ describe('卡片', () => {
     expect(s).not.toContain('預計');
     expect(m.contents.footer.contents).toHaveLength(2);
   });
+  it('第二次：前一晚發說「明天就要拍攝」，當天發說「準備出發」', () => {
+    const night = JSON.stringify(buildShootConfirmMessage({ booking: bk({ startTime: '09:00' }), vendorName: 'X', round: 'second', now: at('2026-12-09T20:00') }));
+    expect(night).toContain('明天就要拍攝了');
+    expect(night).not.toContain('準備出發');
+    const day = JSON.stringify(buildShootConfirmMessage({ booking: bk(), vendorName: 'X', round: 'second', now: at('2026-12-10T11:00') }));
+    expect(day).toContain('準備出發');
+    expect(day).toContain('今天拍攝再確認一次');
+  });
   it('日期標籤', () => {
     expect(shootWhenLabel({ scheduledDate: '2026-12-13' })).toBe('12/13（日）');
   });
