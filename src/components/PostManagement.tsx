@@ -53,6 +53,7 @@ import { visibleVendors, trackedVendorsForMonth, getContractTargets, getEffectiv
 import { setPostStatus, togglePostConfirmation, togglePostPlatformPublished } from '../lib/postActions';
 import { captionStatus, CAPTION_CARDS_MAX } from '../lib/captionReview';
 import { sendCaptionReview } from '../lib/captionReviewClient';
+import { buildScheduleText } from '../lib/scheduleText';
 import CaptionReviewPanel, { CaptionConfirmCell, CaptionSendIcon, CaptionStatusText } from './CaptionReviewPanel';
 
 import { clsx, type ClassValue } from 'clsx';
@@ -711,6 +712,17 @@ export default function PostManagement({ prefill, onPrefillConsumed, focusPostId
             <button type="button" disabled={!unsent.length} onClick={() => void sendCaptionReview(unsent, vendor)}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[14px] font-bold bg-[#5A5A40] text-white disabled:opacity-40 whitespace-nowrap">
               <Send size={14} /> {unsent.length ? `把 ${unsent.length} 篇未送審文案一起送業主` : '沒有未送審的文案'}
+            </button>
+            {/* 12-08：PM 每月貼到客戶群組 LINE 記事本的排程文字，系統照同樣格式產生（LINE 不讓機器人寫記事本，要自己貼） */}
+            <button type="button"
+              onClick={() => {
+                const text = buildScheduleText({ vendorId: vendor.id!, month: selectedMonth, posts, assets });
+                navigator.clipboard.writeText(text)
+                  .then(() => toast.success(`已複製 ${vendor.name} ${Number(selectedMonth.slice(5, 7))} 月排程，可貼到 LINE 記事本`))
+                  .catch(() => toast.error('複製失敗'));
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[14px] font-bold bg-white border border-[#5A5A40]/30 text-[#5A5A40] whitespace-nowrap">
+              <Copy size={14} /> 複製 {Number(selectedMonth.slice(5, 7))} 月排程文字
             </button>
           </div>
         );
