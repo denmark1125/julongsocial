@@ -144,7 +144,7 @@ export default function ClientPostDetail({ post, act, onClose, tiktokUrl = '' }:
                   <div className="mt-3">
                     <div className="text-[16px] font-bold text-[#5A5A40] whitespace-nowrap">{justSaved ? '✓ 已收到您改好的文案，會照這版發布' : post.editedAfterApproval ? '✓ 您已確認・之後我們有微調文字' : '✓ 您已確認'}</div>
                     <button type="button" disabled={!!busy} className={`${btn} ${ACTION.secondary} w-full mt-2 inline-flex items-center justify-center gap-1.5`} onClick={startEdit}>
-                      <PenLine size={17} />自己修改文案
+                      <PenLine size={17} />再次修改文案
                     </button>
                   </div>
                 )}
