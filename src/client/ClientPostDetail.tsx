@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Copy, ExternalLink, MessageSquare, PenLine, X } from 'lucide-react';
 import { VideoSteps } from '../components/VideoProgressSteps';
 import { CAPTION_MAX_LEN } from '../lib/captionReview';
@@ -37,6 +37,40 @@ export default function ClientPostDetail({ post, act, onClose, tiktokUrl = '' }:
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = prev; };
   }, []);
+
+  // 改字時鍵盤會蓋住畫面下半（iPhone／LINE 內建瀏覽器不會自己縮畫面）：
+  // 面板高度跟著「鍵盤以外看得到的高度」走，底部的「改好了」按鈕才會貼在鍵盤上方
+  // （12-09 業主反映改完文案找不到按鈕）
+  const [viewH, setViewH] = useState<number | null>(null);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!editing || !vv) { setViewH(null); return; }
+    // 只有鍵盤真的蓋住一截才調（電腦版視窗不動）
+    const sync = () => {
+      const covered = window.innerHeight - vv.height > 80;
+      setViewH(covered ? vv.height : null);
+      if (covered) window.scrollTo(0, 0);
+    };
+    sync();
+    vv.addEventListener('resize', sync);
+    return () => vv.removeEventListener('resize', sync);
+  }, [editing]);
+
+  // 文字框跟著內容長高，不要框裡面再捲一層（捲到哪裡都看不到底）
+  const draftRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = draftRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + 4}px`;
+  }, [draft, editing]);
+  const startEdit = () => { setDraft(post.caption); setCommenting(false); setEditing(true); };
+  const draftChanged = draft.trim() !== post.caption.trim();
+  // 送出後原地說一聲「收到了」，不然業主不知道到底有沒有存進去
+  const [justSaved, setJustSaved] = useState(false);
+  const saveDraft = async () => {
+    if (await run('edit', '/edit', { postId: post.id, content: draft.trim() })) setJustSaved(true);
+  };
   const s = stageOf(post);
   // TikTok 一律連帳號首頁，不放單篇（小編手貼的單篇網址常失效，業主點不開會一直問）
   const showTikTok = post.status === 'published' && post.platforms.includes('TikTok') && !!tiktokUrl;
@@ -44,15 +78,17 @@ export default function ClientPostDetail({ post, act, onClose, tiktokUrl = '' }:
   const day = clientDayLabel(post.scheduledAt.slice(0, 10)) || '上片日未定';
 
   const run = async (name: string, path: string, body: Record<string, unknown>, confirmText?: string) => {
-    if (confirmText && !window.confirm(confirmText)) return;
+    if (confirmText && !window.confirm(confirmText)) return false;
     setBusy(name);
     try {
       await act(path, body);
       setEditing(false);
       setCommenting(false);
       setComment('');
+      return true;
     } catch (e: any) {
       window.alert(`${e?.message || '送出失敗'}，請再試一次或在 LINE 群組告訴我們`);
+      return false;
     } finally {
       setBusy('');
     }
@@ -78,16 +114,10 @@ export default function ClientPostDetail({ post, act, onClose, tiktokUrl = '' }:
               <p className="text-[17px] text-gray-400 bg-[#F7F7F3] border border-[#ECEAE1] rounded-lg p-4">這篇沒有記錄文案。</p>
             ) : editing ? (
               <>
-                <textarea value={draft} onChange={e => setDraft(e.target.value)} maxLength={CAPTION_MAX_LEN} rows={12}
-                  className="w-full rounded-lg border-2 border-[#5A5A40] p-4 text-[18px] leading-relaxed" />
+                <p className="flex items-center gap-1.5 text-[16px] font-bold text-[#5A5A40] mb-2"><PenLine size={16} />直接在框裡改字，改好按下方「送出」</p>
+                <textarea ref={draftRef} value={draft} onChange={e => setDraft(e.target.value)} maxLength={CAPTION_MAX_LEN} rows={6} autoFocus
+                  className="w-full rounded-lg border-2 border-[#5A5A40] p-4 text-[18px] leading-relaxed resize-none overflow-hidden" />
                 <div className="text-right text-[15px] text-gray-400">{draft.length}／{CAPTION_MAX_LEN}</div>
-                <div className="flex gap-3 mt-2">
-                  <button type="button" disabled={!!busy || !draft.trim()} className={`${btn} ${ACTION.primary}`}
-                    onClick={() => run('edit', '/edit', { postId: post.id, content: draft.trim() })}>
-                    {busy === 'edit' ? '儲存中…' : '儲存並確認'}
-                  </button>
-                  <button type="button" disabled={!!busy} className={`${btn} ${ACTION.secondary}`} onClick={() => { setDraft(post.caption); setEditing(false); }}>取消</button>
-                </div>
               </>
             ) : (
               <>
@@ -107,13 +137,15 @@ export default function ClientPostDetail({ post, act, onClose, tiktokUrl = '' }:
                       onClick={() => run('ok', '/approve', { postId: post.id }, '確定這篇文案沒問題嗎？')}>
                       {busy === 'ok' ? '送出中…' : '文案 OK'}
                     </button>
-                    <button type="button" disabled={!!busy} className={`${btn} ${ACTION.secondary}`} onClick={() => setEditing(true)}>我要修改</button>
+                    <button type="button" disabled={!!busy} className={`${btn} ${ACTION.secondary}`} onClick={startEdit}>我要修改</button>
                   </div>
                 )}
                 {post.captionState === 'approved' && (
-                  <div className="flex items-center gap-3 mt-3">
-                    <span className="text-[16px] font-bold text-[#5A5A40] whitespace-nowrap">{post.editedAfterApproval ? '✓ 您已確認・之後我們有微調文字' : '✓ 您已確認'}</span>
-                    <button type="button" className="text-[16px] font-bold text-gray-500 underline underline-offset-2 whitespace-nowrap" onClick={() => setEditing(true)}>還想再改</button>
+                  <div className="mt-3">
+                    <div className="text-[16px] font-bold text-[#5A5A40] whitespace-nowrap">{justSaved ? '✓ 已收到您改好的文案，會照這版發布' : post.editedAfterApproval ? '✓ 您已確認・之後我們有微調文字' : '✓ 您已確認'}</div>
+                    <button type="button" disabled={!!busy} className={`${btn} ${ACTION.secondary} w-full mt-2 inline-flex items-center justify-center gap-1.5`} onClick={startEdit}>
+                      <PenLine size={17} />自己修改文案
+                    </button>
                   </div>
                 )}
                 {/* 不想自己動手改字：留言告訴小編要改哪裡（記在這一篇上，不會跟群組聊天混在一起） */}
@@ -146,7 +178,9 @@ export default function ClientPostDetail({ post, act, onClose, tiktokUrl = '' }:
     <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center md:p-6" onClick={onClose}>
       {/* 手機：從頂部下方 12px 開始、固定撐滿（11-19 使用者：LINE 內建瀏覽器上下各有工具列，92% 高度看起來從畫面一半才開始，很怪）；
           電腦維持置中視窗 */}
-      <div className="bg-white w-full md:max-w-xl rounded-t-2xl md:rounded-2xl h-[calc(100dvh-0.75rem)] md:h-auto md:max-h-[92dvh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+      <div className="bg-white w-full md:max-w-xl rounded-t-2xl md:rounded-2xl h-[calc(100dvh-0.75rem)] md:h-auto md:max-h-[92dvh] flex flex-col overflow-hidden"
+        style={viewH ? { height: viewH - 12, maxHeight: viewH - 12, marginBottom: Math.max(0, window.innerHeight - viewH) } : undefined}
+        onClick={e => e.stopPropagation()}>
         <div className="shrink-0 px-5 pt-5 pb-4 border-b border-[#E4E2D8]">
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
@@ -213,6 +247,19 @@ export default function ClientPostDetail({ post, act, onClose, tiktokUrl = '' }:
             </section>
           )}
         </div>
+
+        {/* 改字中：送出鈕固定在面板底部，不用捲到文字框下面找 */}
+        {editing && (
+          <div className="shrink-0 border-t border-[#E4E2D8] bg-white px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+            <div className="flex gap-3">
+              <button type="button" disabled={!!busy || !draft.trim()} className={`${btn} ${ACTION.primary}`} onClick={saveDraft}>
+                {busy === 'edit' ? '送出中…' : '改好了，送出'}
+              </button>
+              <button type="button" disabled={!!busy} className={`${btn} ${ACTION.secondary} !flex-none px-6`} onClick={() => { setDraft(post.caption); setEditing(false); }}>取消</button>
+            </div>
+            <p className="text-[14px] text-gray-500 mt-1.5 text-center">{draftChanged ? '送出後就算您確認這一版，我們會照這版發布' : '還沒改到字；直接送出等於確認原本的文案'}</p>
+          </div>
+        )}
       </div>
     </div>
   );
