@@ -30,7 +30,7 @@ import { lastShootDate } from "./src/lib/lastShoot.js";
 import { NOTIFY_KIND_MAP, resolveNotifyMode, resolvePerVendorMode, type NotifyMode, type NotifyRules } from "./src/lib/notify/kinds.js";
 import { payableMessage, shouldRemindPayable } from "./src/lib/notify/payableNotice.js";
 import { textToFlex, finalizeMessages, type FlexOptions } from "./src/lib/notify/flexCard.js";
-import { buildMoveConfirmMessage, buildStaffCheckMessage, dueStaff, moveUpdate, parsePicked, parseStaffPostback, staffDaysToScan, staffStateFor } from "./src/lib/shootStaffCheck.js";
+import { buildMoveConfirmMessage, buildMovedMessage, buildStaffCheckMessage, dueStaff, moveUpdate, parsePicked, parseStaffPostback, staffDaysToScan, staffStateFor } from "./src/lib/shootStaffCheck.js";
 import { buildNotShotMessage, buildWrapMessage, dropTestWrap, dueWrap, isCounted, parseWrapPostback, uploadedSince, wrapDaysToScan, wrapStateFor, type WrapBooking } from "./src/lib/shootWrap.js";
 import { buildShootConfirmMessage, dropTestState, nextClientNotice, shootWhenLabel, taipeiAt, dueRound, parseShootPostback, shootReplyText, slotCode, slotOf, staffShootText, stateFor, startAt, type ShootBookingLike } from "./src/lib/shootConfirm.js";
 import { chaseMessage, chaseTimeFor, directAssetId, pickChases, type ChaseItem, type ChasePost } from "./src/lib/notify/reviewChase.js";
@@ -3753,7 +3753,10 @@ async function handleShootStaffEvent(event: any): Promise<boolean> {
   if (w.askedAt ? w.test : st.test) { await reply(`［測試］按鈕正常，正式時會改成 ${when}。這次沒有真的改。`); return true; }
   const update = moveUpdate(b, to, byName, now);
   await ref.update(update);
-  await reply(`已改成 ${when}。\n${update.staffConfirm.confirmedAt ? clientNoticeNote({ ...b, scheduledDate: to.date, startTime: to.time }, v, now) : "拍攝前一個上班日會再請你確認一次。"}${b.timetreeUuid ? "\nTimeTree 不會自動更新，記得也改一下。" : ""}`);
+  const moved = { ...b, scheduledDate: to.date, startTime: to.time };
+  const note = (update.staffConfirm.confirmedAt ? clientNoticeNote(moved, v, now) : "拍攝前一個上班日會再請你確認一次。")
+    + (update.timeOverride ? "\nTimeTree 不會自動更新，記得也改一下。" : "");
+  await reply(buildMovedMessage(moved, v.name || "", note, now));
   return true;
 }
 

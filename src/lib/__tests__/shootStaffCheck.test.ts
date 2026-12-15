@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildMoveConfirmMessage, buildStaffCheckMessage, dueStaff, moveUpdate, parsePicked, parseStaffPostback, staffDay } from '../shootStaffCheck';
+import { buildMoveConfirmMessage, buildMovedMessage, buildStaffCheckMessage, dueStaff, moveUpdate, parsePicked, parseStaffPostback, staffDay } from '../shootStaffCheck';
 import { confirmBadge, dropTestState, nextClientNotice, slotOf } from '../shootConfirm';
 import { planShootSync } from '../shootSync';
 
@@ -71,6 +71,13 @@ describe('LINE 改時間', () => {
     const r: any = sync(moved, '2026-12-16T14:00', 'X拍攝-Kai');
     expect(r.data.title).toBe('X拍攝-Kai');
     expect(r.data.scheduledDate).toBeUndefined();
+  });
+  it('改錯了可以從回覆的卡片改回原本時間，之後 TimeTree 照常同步', () => {
+    const btn: any = buildMovedMessage(moved as any, 'X', 'n', at('2026-12-15T11:05')).contents.footer.contents[0];
+    expect(parseStaffPostback(btn.action.data)).toMatchObject({ action: 'pick', slot: '202612171500' });
+    const back: any = { ...moved, ...moveUpdate(moved as any, { date: '2026-12-16', time: '14:00' }, 'A', at('2026-12-15T11:05')) };
+    expect(back.timeOverride).toBeNull();
+    expect((sync(back, '2026-12-18T09:00') as any).data).toMatchObject({ scheduledDate: '2026-12-18', startTime: '09:00' });
   });
   it('連改兩次，記的仍是 TimeTree 那個舊時間', () => {
     const twice = moveUpdate(moved, { date: '2026-12-18', time: '10:00' }, 'A', at('2026-12-15T12:00'));

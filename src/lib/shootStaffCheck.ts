@@ -193,6 +193,24 @@ export function buildMoveConfirmMessage(b: Booking, vendorName: string, to: { da
   };
 }
 
+/** 改好之後的回覆：附「再改一次」。舊卡片改完就失效，沒有這顆，改錯了就改不回來 */
+export function buildMovedMessage(b: Booking, vendorName: string, note: string, now: Date) {
+  const text = `${vendorName} 已改成 ${shootWhenLabel(b)}`;
+  return {
+    type: 'flex', altText: text,
+    contents: {
+      type: 'bubble', size: 'mega',
+      body: {
+        type: 'box', layout: 'vertical', paddingAll: '18px', contents: [
+          { type: 'text', text, weight: 'bold', size: 'md', color: DARK, wrap: true },
+          { type: 'text', text: note, size: 'sm', color: GRAY, wrap: true, margin: 'md' },
+        ],
+      },
+      footer: { type: 'box', layout: 'vertical', paddingAll: '12px', contents: [pickButton(b, '改錯了，再改一次', now)] },
+    },
+  };
+}
+
 /**
  * 改時間要寫進預約的欄位。
  * timeOverride：TimeTree 那邊還是舊時間，同步重送時不能蓋回來（見 shootSync.planShootSync）。
@@ -203,11 +221,12 @@ export function moveUpdate(
   to: { date: string; time: string }, byName: string, now: Date,
 ) {
   const next = { scheduledDate: to.date, startTime: to.time };
+  const from = b.timeOverride?.from || slotOf(b);
   const at = now.toISOString();
   const staffConfirm: ShootStaffState = { slot: slotOf(next), ...(now >= staffDueAt(next) ? { confirmedAt: at, confirmedByName: byName } : {}) };
   return {
     ...next, status: 'booked' as const, staffConfirm,
     changeLog: [...(b.changeLog || []), { at, by: byName, note: `LINE 改期 ${shootWhenLabel(b)} → ${shootWhenLabel(next)}` }],
-    ...(b.timetreeUuid ? { timeOverride: { from: b.timeOverride?.from || slotOf(b) } } : {}),
+    ...(b.timetreeUuid ? { timeOverride: from === slotOf(next) ? null : { from } } : {}), // 改回 TimeTree 的時間＝兩邊一致，不用再保護
   };
 }
