@@ -30,7 +30,9 @@ import { lastShootDate } from "./src/lib/lastShoot.js";
 import { NOTIFY_KIND_MAP, resolveNotifyMode, resolvePerVendorMode, type NotifyMode, type NotifyRules } from "./src/lib/notify/kinds.js";
 import { payableMessage, shouldRemindPayable } from "./src/lib/notify/payableNotice.js";
 import { textToFlex, finalizeMessages, type FlexOptions } from "./src/lib/notify/flexCard.js";
-import { buildShootConfirmMessage, daysToScan, dueRound, parseShootPostback, shootReplyText, slotCode, slotOf, staffShootText, stateFor, startAt, type ShootBookingLike } from "./src/lib/shootConfirm.js";
+import { buildMoveConfirmMessage, buildStaffCheckMessage, dueStaff, moveUpdate, parsePicked, parseStaffPostback, staffDaysToScan, staffStateFor } from "./src/lib/shootStaffCheck.js";
+import { buildNotShotMessage, buildWrapMessage, dropTestWrap, dueWrap, isCounted, parseWrapPostback, uploadedSince, wrapDaysToScan, wrapStateFor, type WrapBooking } from "./src/lib/shootWrap.js";
+import { buildShootConfirmMessage, dropTestState, nextClientNotice, shootWhenLabel, taipeiAt, dueRound, parseShootPostback, shootReplyText, slotCode, slotOf, staffShootText, stateFor, startAt, type ShootBookingLike } from "./src/lib/shootConfirm.js";
 import { chaseMessage, chaseTimeFor, directAssetId, pickChases, type ChaseItem, type ChasePost } from "./src/lib/notify/reviewChase.js";
 import { taipeiDay, taipeiTime } from "./src/lib/publishAudit.js";
 import { listMetaPages } from "./src/lib/metaGraph.js";
@@ -2282,7 +2284,7 @@ app.post("/api/webhook/line", async (req: any, res) => {
     }
     // 拍攝時間通知（2026-12-08）：卡片上的「確認」
     try {
-      if (await handleShootLineEvent(event)) continue;
+      if (await handleShootWrapEvent(event) || await handleShootStaffEvent(event) || await handleShootLineEvent(event)) continue;
     } catch (e: any) {
       console.error("shoot confirm LINE event failed", e?.message);
     }
@@ -3586,38 +3588,180 @@ async function userTargetsByUids(uids: string[]): Promise<{ bound: NotifyTarget[
 }
 
 /**
- * 拍攝時間確認（2026-12-08）。規則在 src/lib/shootConfirm.ts。
- * 每個整點由審片 Worker 叫 publish-audit 時順便跑：只讀今天、明天的預約（通常幾筆），該發的發到該 IP 客戶群組。
- * IP 沒綁客戶群組 → 改通知藏鏡人自己去問（同一場只通知一次）。
+ * 拍攝前確認：先藏鏡人（src/lib/shootStaffCheck.ts）、他確認了才發給客戶（src/lib/shootConfirm.ts）。
+ * 每個整點由審片 Worker 叫 publish-audit 時順便跑，只讀接下來兩週的預約（通常十筆內）。
+ * 測試模式兩張都只發管理者，紀錄標 test，切正式後作廢重來。
  */
 async function runShootConfirm(now = new Date()): Promise<number> {
-  const snap = await adminDb.collection("shootBookings").where("scheduledDate", "in", daysToScan(now)).get();
-  const due = snap.docs
-    .map((d: any) => ({ id: d.id, ...d.data() }) as ShootBookingLike)
-    .map((b) => ({ b, round: dueRound(b, now) }))
-    .filter((x) => x.round);
+  const rules = await getNotifyRules();
+  const staffMode = resolveNotifyMode("shoot_staff_check", rules, personalPushEnabled());
+  const clientMode = resolveNotifyMode("shoot_reminder", rules, personalPushEnabled());
+  if (staffMode === "off" && clientMode === "off") return 0;
+  const snap = await adminDb.collection("shootBookings").where("scheduledDate", "in", staffDaysToScan(now)).get();
   let sent = 0;
-  for (const { b, round } of due) {
-    const v = (await adminDb.collection("vendors").doc(String(b.vendorId)).get()).data() || {};
-    const st = stateFor(b);
-    const ref = adminDb.collection("shootBookings").doc(b.id);
-    if (!v.clientLineGroupId) {
-      if (!st.noGroupNotifiedAt) {
-        await notifyShootStaff(v, staffShootText("no_group", v.name || "", b), `${v.name || ""} 沒綁客戶群組，拍攝要自己確認`);
-        await ref.update({ clientConfirm: { ...st, noGroupNotifiedAt: now.toISOString() } });
-      }
-      continue;
+  for (const d of snap.docs) {
+    const raw = { id: d.id, ...d.data() } as ShootBookingLike & { note?: string };
+    const ask = staffMode === "off" ? null : dueStaff(dropTestState(raw, staffMode === "live"), now);
+    // 客戶那張切正式後，測試時管理者按的「藏鏡人確認」不算數
+    const c = dropTestState(raw, clientMode === "live");
+    const round = clientMode !== "off" && (staffMode === "off" || staffStateFor(c).confirmedAt) ? dueRound(c, now) : null;
+    if (!ask && !round) continue;
+    const v = (await adminDb.collection("vendors").doc(String(raw.vendorId)).get()).data() || {};
+
+    if (ask) {
+      const b = dropTestState(raw, staffMode === "live");
+      const uids = [...(v.assignedUserIds || []), ...(ask === "remind" ? v.pmUserIds || [] : [])];
+      const { bound, names } = await userTargetsByUids(uids);
+      const targets = bound.length ? bound : (await ownerTargets()).map((t) => ({ ...t, label: names.join("、") || "管理者" }));
+      const r = await notify("shoot_staff_check", targets,
+        [buildStaffCheckMessage({ booking: b, vendorName: v.name || "", kind: ask, hasClientGroup: !!v.clientLineGroupId, now })],
+        `${v.name || ""} ${slotOf(b)} 藏鏡人${ask === "ask" ? "確認" : "還沒確認"}`);
+      sent += r.sent;
+      // 沒送出去（LINE 出錯）就不記，下個整點再試：漏了這張，客戶也不會收到通知
+      if (r.sent) await d.ref.update({ staffConfirm: { ...staffStateFor(b), ...(r.mode === "test" ? { test: true } : {}), [ask === "ask" ? "askedAt" : "remindedAt"]: now.toISOString() } });
     }
-    const r = await notify("shoot_reminder", [{ type: "group", id: String(v.clientLineGroupId), label: `客戶群組（${v.name || ""}）` }],
-      [buildShootConfirmMessage({ booking: b, vendorName: v.name || "", round: round!, now })],
-      `${v.name || ""} ${slotOf(b)} 拍攝${round === "first" ? "確認" : "再確認"}`);
-    if (r.mode === "off") continue;
-    sent += r.sent;
-    // 測試模式（發給管理者）也記下來，不然每個整點都會重發一次
-    // 整個 clientConfirm 換掉（不用 merge）：時間改過的話，舊那場的紀錄要一起清掉
-    await ref.update({ clientConfirm: { ...st, [round === "first" ? "firstSentAt" : "secondSentAt"]: now.toISOString() } });
+
+    if (round && v.clientLineGroupId) {
+      const r = await notify("shoot_reminder", [{ type: "group", id: String(v.clientLineGroupId), label: `客戶群組（${v.name || ""}）` }],
+        [buildShootConfirmMessage({ booking: c, vendorName: v.name || "", round, now })],
+        `${v.name || ""} ${slotOf(c)} 拍攝${round === "first" ? "確認" : "再確認"}`);
+      sent += r.sent;
+      // 整個 clientConfirm 換掉（不用 merge）：時間改過的話，舊那場的紀錄要一起清掉
+      // 沒送出去就不記，下個整點再試
+      if (r.sent) await d.ref.update({ clientConfirm: { ...stateFor(c), ...(r.mode === "test" ? { test: true } : {}), [round === "first" ? "firstSentAt" : "secondSentAt"]: now.toISOString() } });
+    }
   }
   return sent;
+}
+
+/** 按按鈕的人是不是這個 IP 的藏鏡人／PM、主管或工程師；是就回名字 */
+async function shootStaffName(event: any, v: any): Promise<string | null> {
+  if (event.source?.type !== "user") return null;
+  const conn = (await adminDb.collection("line_connections").where("lineUserId", "==", event.source.userId).limit(1).get()).docs[0]?.data();
+  const u = conn?.UserId ? (await adminDb.collection("users").doc(String(conn.UserId)).get()).data() : null;
+  if (!u || u.disabledAt) return null;
+  const ok = ["engineer", "manager"].includes(u.role) || [...(v.assignedUserIds || []), ...(v.pmUserIds || [])].includes(conn.UserId);
+  return ok ? String(u.displayName || u.username || "同事") : null;
+}
+
+/** 收工回報：問拍了幾支＋提醒上傳毛片（src/lib/shootWrap.ts）。跟拍攝確認同一個整點跑 */
+async function runShootWrap(now = new Date()): Promise<number> {
+  const mode = resolveNotifyMode("shoot_wrapup", await getNotifyRules(), personalPushEnabled());
+  if (mode === "off") return 0;
+  const snap = await adminDb.collection("shootBookings").where("scheduledDate", "in", wrapDaysToScan(now)).get();
+  let sent = 0;
+  for (const d of snap.docs) {
+    const b = dropTestWrap({ id: d.id, ...d.data() } as WrapBooking, mode === "live");
+    const kind = dueWrap(b, now);
+    if (!kind) continue;
+    const assets = (await adminDb.collection("assets").where("createdAt", ">=", taipeiAt(b.scheduledDate, "00:00").toISOString()).get()).docs.map((x: any) => x.data());
+    const uploaded = uploadedSince(b, assets);
+    if (isCounted(b) && uploaded) continue;
+    const v = (await adminDb.collection("vendors").doc(String(b.vendorId)).get()).data() || {};
+    const { bound, names } = await userTargetsByUids(v.assignedUserIds || []);
+    const targets = bound.length ? bound : (await ownerTargets()).map((t) => ({ ...t, label: names.join("、") || "管理者" }));
+    const r = await notify("shoot_wrapup", targets,
+      [buildWrapMessage({ booking: b, vendorName: v.name || "", kind, uploaded, uploadUrl: "https://julongsocial.vercel.app/?tab=videos", now })],
+      `${v.name || ""} ${slotOf(b)} 收工回報${kind === "remind" ? "提醒" : ""}`);
+    sent += r.sent;
+    if (r.sent) await d.ref.update({ wrapUp: { ...wrapStateFor(b), ...(r.mode === "test" ? { test: true } : {}), [kind === "ask" ? "askedAt" : "remindedAt"]: now.toISOString() } });
+  }
+  return sent;
+}
+
+/** 收工卡片的按鈕：幾支／沒拍成／先取消。「選新的時間」走 handleShootStaffEvent。回 true＝已處理完 */
+async function handleShootWrapEvent(event: any): Promise<boolean> {
+  if (!adminDb || event?.type !== "postback") return false;
+  const pb = parseWrapPostback(event.postback?.data);
+  if (!pb) return false;
+  const reply = async (m: string | object) => {
+    if (!event.replyToken) return;
+    try { await sendLineReplyMessage(event.replyToken, typeof m === "string" ? { type: "text", text: m } : m); } catch (e: any) { console.error("shoot wrap reply failed", e?.message); }
+  };
+  const ref = adminDb.collection("shootBookings").doc(pb.bookingId);
+  const snap = await ref.get();
+  const b = { id: snap.id, ...snap.data() } as WrapBooking & { changeLog?: any[] };
+  if (!snap.exists || (b.status !== "booked" && b.status !== "completed")) { await reply("這場拍攝已取消或已改期"); return true; }
+  const v = (await adminDb.collection("vendors").doc(String(b.vendorId)).get()).data() || {};
+  const byName = await shootStaffName(event, v);
+  if (!byName) { await reply("只有這個客戶的藏鏡人可以回報"); return true; }
+  if (slotCode(b) !== pb.slot) { await reply(`這張是舊的通知，拍攝時間已改成 ${shootWhenLabel(b)}`); return true; }
+  const now = new Date();
+  const at = now.toISOString();
+  const test = !!wrapStateFor(b).test;
+
+  if (pb.action === "n") {
+    if (test) { await reply(`［測試］按鈕正常，正式時會記錄拍了 ${pb.count} 支。這次沒有真的記。`); return true; }
+    // 按錯可以再按一次別的數字，以最後一次為準
+    await ref.update({ status: "completed", deliveredCount: pb.count, resolvedAt: at, wrapUp: { ...wrapStateFor(b), countedAt: at, countedByName: byName } });
+    await reply(`已記錄 ${v.name || ""} 拍了 ${pb.count} 支，辛苦了！\n毛片還沒傳的話，記得上傳。按錯的話，再點一次正確的數字就好。`);
+    return true;
+  }
+  if (b.status === "completed" && isCounted(b)) { await reply(`這場已回報拍了 ${b.deliveredCount} 支，要更改請到系統的拍攝行事曆`); return true; }
+  if (pb.action === "none") { await reply(buildNotShotMessage(b, v.name || "", now)); return true; }
+  if (test) { await reply("［測試］按鈕正常，正式時會取消這場拍攝。這次沒有真的取消。"); return true; }
+  await ref.update({ status: "cancelled", reason: "other", resolvedAt: at, changeLog: [...(b.changeLog || []), { at, by: byName, note: "LINE 回報沒拍成，先取消" }] });
+  await reply("已取消這場拍攝。約好新時間後，請在 TimeTree 新增一筆（改舊的那筆不會進系統）。");
+  return true;
+}
+
+/** 告訴藏鏡人客戶什麼時候會收到；系統來不及發的要講明，不能讓他以為有人通知了 */
+function clientNoticeNote(b: ShootBookingLike, v: any, now: Date): string {
+  if (!v.clientLineGroupId) return "這個客戶還沒綁 LINE 群組，需自行告知客戶。";
+  const at = nextClientNotice(b, now);
+  if (!at) return "⚠ 離開拍太近，系統來不及通知客戶，請自行告知客戶。";
+  return `系統會在 ${taipeiDay(at).slice(5).replace("-", "/")} ${taipeiTime(at)} 通知客戶。`;
+}
+
+/** 藏鏡人卡片的按鈕：會準時到／改時間／確定改。回 true＝已處理完 */
+async function handleShootStaffEvent(event: any): Promise<boolean> {
+  if (!adminDb || event?.type !== "postback") return false;
+  const pb = parseStaffPostback(event.postback?.data);
+  if (!pb) return false;
+  const reply = async (m: string | object) => {
+    if (!event.replyToken) return;
+    try { await sendLineReplyMessage(event.replyToken, typeof m === "string" ? { type: "text", text: m } : m); } catch (e: any) { console.error("shoot staff reply failed", e?.message); }
+  };
+  const ref = adminDb.collection("shootBookings").doc(pb.bookingId);
+  const snap = await ref.get();
+  const b = { id: snap.id, ...snap.data() } as ShootBookingLike & { timetreeUuid?: string; timeOverride?: { from: string } | null; changeLog?: any[] };
+  const now = new Date();
+  // 改時間要多放行一種：收工時按「沒拍成」，那場已經過了（一週內、沒回報過拍完的）
+  const canMove = pb.action !== "go" && b.status === "booked" && b.scheduledDate >= taipeiDay(new Date(now.getTime() - 7 * 86400_000));
+  if (!snap.exists || !(isShootUpcoming(b, taipeiDay(now)) || canMove)) { await reply("這場拍攝已取消或已結束"); return true; }
+  const v = (await adminDb.collection("vendors").doc(String(b.vendorId)).get()).data() || {};
+
+  const byName = await shootStaffName(event, v);
+  if (!byName) { await reply("只有這個客戶的藏鏡人可以確認"); return true; }
+  if (slotCode(b) !== pb.slot) { await reply(`這張是舊的通知，拍攝時間已改成 ${shootWhenLabel(b)}`); return true; }
+
+  const st = staffStateFor(b);
+  const tag = st.test ? "［測試］" : "";
+  if (pb.action === "go") {
+    if (st.confirmedAt) { await reply(`${tag}${shootWhenLabel(b)} 已由${st.confirmedByName || "同事"}確認過`); return true; }
+    await ref.update({ staffConfirm: { ...st, confirmedAt: now.toISOString(), confirmedByName: byName } });
+    await reply(`${tag}已確認 ${v.name || ""} ${shootWhenLabel(b)} 會準時到。\n${clientNoticeNote(b, v, now)}`);
+    return true;
+  }
+  const to = pb.action === "set" ? { date: pb.date, time: pb.time } : parsePicked(event.postback?.params?.datetime);
+  if (!to || taipeiAt(to.date, to.time) <= now) { await reply("選的時間已經過了，請重新選"); return true; }
+  if (to.date === b.scheduledDate && to.time === b.startTime) { await reply("時間跟原本一樣，沒有變更"); return true; }
+  if (pb.action === "pick") { await reply(buildMoveConfirmMessage(b, v.name || "", to, now)); return true; }
+  const when = shootWhenLabel({ scheduledDate: to.date, startTime: to.time });
+  // 從收工卡片來的看收工通知是不是測試，其他看藏鏡人確認是不是測試（兩個開關可能不同時切正式）
+  const w = wrapStateFor(b as WrapBooking);
+  if (w.askedAt ? w.test : st.test) { await reply(`［測試］按鈕正常，正式時會改成 ${when}。這次沒有真的改。`); return true; }
+  const update = moveUpdate(b, to, byName, now);
+  await ref.update(update);
+  await reply(`已改成 ${when}。\n${update.staffConfirm.confirmedAt ? clientNoticeNote({ ...b, scheduledDate: to.date, startTime: to.time }, v, now) : "拍攝前一個上班日會再請你確認一次。"}${b.timetreeUuid ? "\nTimeTree 不會自動更新，記得也改一下。" : ""}`);
+  return true;
+}
+
+/** 整點跑的拍攝通知。兩件分開接錯誤：一件壞了另一件照發 */
+async function runShootHourly(): Promise<number> {
+  const a = await runShootConfirm().catch((e: any) => { console.error("shoot-confirm failed", e?.message); return 0; });
+  const b = await runShootWrap().catch((e: any) => { console.error("shoot-wrap failed", e?.message); return 0; });
+  return a + b;
 }
 
 /** 通知某個 IP 的藏鏡人（沒設定或都沒綁 LINE → 改通知管理者，訊息裡寫明原本該給誰） */
@@ -3643,9 +3787,11 @@ async function handleShootLineEvent(event: any): Promise<boolean> {
   if (!snap.exists) { await reply(shootReplyText("gone")); return true; }
   const b = { id: snap.id, ...snap.data() } as ShootBookingLike;
   if (!(await captionSourceAllowed(src, b.vendorId))) { await reply(shootReplyText("wrong_group")); return true; }
-  if (b.status !== "booked") { await reply(shootReplyText(b.status === "completed" ? "past" : "gone")); return true; }
+  if (!isShootUpcoming(b, taipeiDay(new Date()))) { await reply(shootReplyText(b.status === "booked" || b.status === "completed" ? "past" : "gone")); return true; }
   if (slotCode(b) !== pb.slot) { await reply(shootReplyText("stale", b)); return true; }
   if (startAt(b).getTime() < Date.now()) { await reply(shootReplyText("past")); return true; }
+  // 只有客戶群組裡按的才算業主確認；管理者在私訊按測試卡片不寫入、不通知藏鏡人
+  if (src.type !== "group") { await reply(shootReplyText("test", b)); return true; }
   const st = stateFor(b);
   const v = (await adminDb.collection("vendors").doc(String(b.vendorId)).get()).data() || {};
   const byName = await captionActorName(src);
@@ -3742,7 +3888,7 @@ app.get("/api/cron/publish-audit", async (req, res) => {
       const chased = req.query.chase === "1"
         ? await runReviewChase().catch((e: any) => { console.error("review-chase failed", e?.message); return 0; })
         : 0;
-      const shootConfirm = await runShootConfirm().catch((e: any) => { console.error("shoot-confirm failed", e?.message); return 0; });
+      const shootConfirm = await runShootHourly();
       return res.json({ refreshed: true, chased, shootConfirm, plan: await buildCheckPlan(adminDb) });
     }
     const r = await runPublishAudit(publishAuditDeps());
@@ -3752,7 +3898,7 @@ app.get("/api/cron/publish-audit", async (req, res) => {
     // 整點剛好也是稽核時間點（例如 20:00 有片）：跑完稽核也要順便重算小抄，也順便跑拍攝確認（整點那一輪才跑）
     const plan = req.query.refreshPlan === "1" ? await buildCheckPlan(adminDb) : undefined;
     const shootConfirm = req.query.refreshPlan === "1"
-      ? await runShootConfirm().catch((e: any) => { console.error("shoot-confirm failed", e?.message); return 0; })
+      ? await runShootHourly()
       : 0;
     res.json({ checked: r.checked, changed: r.changed, alerts: r.alerts.length, report: !!r.report, reminder: !!r.reminder, chased, shootConfirm, plan });
   } catch (e: any) {

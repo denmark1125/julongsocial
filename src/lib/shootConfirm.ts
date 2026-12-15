@@ -4,13 +4,16 @@
  * 使用者定的規則：
  * - 拍攝前一天 12:00 發卡片到該 IP 的客戶群組，請業主按「OK」。
  * - 業主沒按 → 出發前再問一次（開拍前 3 小時；太早的話改成前一晚 20:00）。就這樣，不再追。
- * - 卡片只有「確認」一顆按鈕，不提供改時間（12-08 使用者）。業主按確認、或 IP 沒綁群組 → 通知該 IP 的藏鏡人。
+ * - 藏鏡人先確認會準時到，才會發給業主（12-15，見 shootStaffCheck.ts）。
+ * - 卡片只有「確認」一顆按鈕，不提供改時間（12-08 使用者）。業主按確認 → 通知該 IP 的藏鏡人。
  *
  * 觸發：審片 Worker 每個整點叫 /api/cron/publish-audit?mode=refresh，ERP 順便跑這支（不另開排程、不多花錢）。
  * 所以時間精度是「整點」：12:00 那一輪發第一次，之後每個整點看第二次到了沒。
  *
  * 記錄在 shootBookings.clientConfirm。TimeTree 改了日期或時間 → slot 對不上 → 視同新的一場，重新確認。
  */
+
+import { isShootUpcoming } from './shootSync.js';
 
 export const FIRST_SEND_TIME = '12:00'; // 前一天幾點發第一次
 export const SECOND_HOURS_BEFORE = 3; // 開拍前幾小時再問一次
@@ -27,8 +30,8 @@ export interface ShootConfirmState {
   secondSentAt?: string;
   confirmedAt?: string;
   confirmedByName?: string;
-  /** 這個 IP 沒綁客戶群組，改通知藏鏡人自己去問（只通知一次） */
-  noGroupNotifiedAt?: string;
+  /** 測試模式發的（只有管理者收到）：不能當成業主收過，切正式後要重新發 */
+  test?: boolean;
 }
 
 export interface ShootBookingLike {
@@ -41,6 +44,7 @@ export interface ShootBookingLike {
   crew?: string;
   expectedCount?: number;
   clientConfirm?: ShootConfirmState;
+  staffConfirm?: import('./shootStaffCheck').ShootStaffState;
 }
 
 export type ReminderRound = 'first' | 'second';
@@ -82,6 +86,16 @@ export function stateFor(b: ShootBookingLike): ShootConfirmState {
   return s && s.slot === slotOf(b) ? s : { slot: slotOf(b) };
 }
 
+/** 切成正式後，測試模式留下的紀錄一律不算，業主才收得到真的那一次 */
+export function dropTestState<T extends ShootBookingLike>(b: T, live: boolean): T {
+  if (!live) return b;
+  return {
+    ...b,
+    ...(b.clientConfirm?.test ? { clientConfirm: undefined } : {}),
+    ...(b.staffConfirm?.test ? { staffConfirm: undefined } : {}),
+  };
+}
+
 /** 開拍時間（整天的當 09:00 算） */
 export function startAt(b: ShootBookingLike): Date {
   return taipeiAt(b.scheduledDate, hasStartTime(b) ? String(b.startTime) : '09:00');
@@ -100,6 +114,15 @@ export function secondDueAt(b: ShootBookingLike): Date {
   return t;
 }
 
+/** 照整點往後推，客戶會在什麼時候收到通知；開拍前都輪不到（例如半夜才確認隔天一早的拍攝）回 null */
+export function nextClientNotice(b: ShootBookingLike, now: Date): Date | null {
+  const end = startAt(b).getTime();
+  for (let t = (Math.floor(now.getTime() / 3600_000) + 1) * 3600_000; t < end; t += 3600_000) {
+    if (dueRound(b, new Date(t))) return new Date(t);
+  }
+  return null;
+}
+
 export function isQuietHour(now: Date): boolean {
   const { hhmm } = taipeiParts(now);
   return hhmm >= QUIET_START || hhmm < QUIET_END;
@@ -110,7 +133,8 @@ export function isQuietHour(now: Date): boolean {
  * 已確認／已取消／已經開拍（或剩不到 30 分鐘）都不發。
  */
 export function dueRound(b: ShootBookingLike, now: Date): ReminderRound | null {
-  if (b.status !== 'booked') return null;
+  // 跟全站同一條規則：看日期不看「完成」。未來的場次可能被舊邏輯誤標完成（12-19 又生就是），不能因此漏發
+  if (!isShootUpcoming(b, taipeiParts(now).day)) return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.scheduledDate || ''))) return null;
   if (startAt(b).getTime() - now.getTime() < TOO_LATE_MS) return null;
   if (isQuietHour(now)) return null;
@@ -222,7 +246,7 @@ export function buildShootConfirmMessage(info: ShootCardInfo) {
 
 /** 按了按鈕之後機器人在群組回的話（正式用語） */
 export function shootReplyText(
-  kind: 'ok' | 'already' | 'stale' | 'gone' | 'past' | 'wrong_group',
+  kind: 'ok' | 'already' | 'stale' | 'gone' | 'past' | 'wrong_group' | 'test',
   b?: Pick<ShootBookingLike, 'scheduledDate' | 'startTime'>,
 ): string {
   const when = b ? shootWhenLabel(b) : '';
@@ -232,28 +256,33 @@ export function shootReplyText(
     case 'stale': return `此通知之拍攝時間已有異動，請以最新時間（${when}）為準。`;
     case 'gone': return '此場拍攝已取消或異動，請以最新通知為準。';
     case 'past': return '此場拍攝已完成，感謝您的配合。';
+    case 'test': return `［測試］按鈕正常。\n拍攝時間：${when}\n這次不會記成業主已確認，也不會通知藏鏡人。`;
     case 'wrong_group': return '此通知不屬於本群組，按鈕無法使用。';
   }
 }
 
 /** 給藏鏡人的通知文字（第一行是標題，給 textToFlex） */
 export function staffShootText(
-  kind: 'ok' | 'no_group',
+  kind: 'ok',
   vendorName: string, b: Pick<ShootBookingLike, 'scheduledDate' | 'startTime' | 'location'>, who?: string,
 ): string {
   const when = shootWhenLabel(b);
   switch (kind) {
     case 'ok': return `✅ ${vendorName} 業主已確認拍攝時間\n時間：${when}${b.location ? `\n地點：${b.location}` : ''}\n確認者：${who || '業主'}`;
-    case 'no_group': return `⚠ ${vendorName} 尚未綁定客戶群組\n拍攝：${when}\n系統無法自動請業主確認，請自行與業主確認時間（綁定群組後即自動發送）`;
   }
 }
 
 /** 拍攝行事曆「接下來的拍攝」旁邊的小標籤（還沒發過確認就不顯示） */
 export function confirmBadge(b: ShootBookingLike): { label: string; tone: 'green' | 'red' | 'amber' | 'gray' } | null {
   const s = stateFor(b);
-  if (s.confirmedAt) return { label: '業主已確認', tone: 'green' };
-  if (s.secondSentAt) return { label: '問兩次未回', tone: 'amber' };
-  if (s.firstSentAt) return { label: '等業主回覆', tone: 'gray' };
-  if (s.noGroupNotifiedAt) return { label: '沒綁群組', tone: 'amber' };
+  // 測試發的業主、藏鏡人都沒收過，標出來會誤導同事
+  if (!s.test) {
+    if (s.confirmedAt) return { label: '業主已確認', tone: 'green' };
+    if (s.secondSentAt) return { label: '問兩次未回', tone: 'amber' };
+    if (s.firstSentAt) return { label: '等業主回覆', tone: 'gray' };
+  }
+  const staff = b.staffConfirm?.slot === slotOf(b) && !b.staffConfirm.test ? b.staffConfirm : null;
+  if (staff?.confirmedAt) return { label: '藏鏡人已確認', tone: 'gray' };
+  if (staff?.askedAt) return { label: '等藏鏡人確認', tone: 'amber' };
   return null;
 }

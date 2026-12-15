@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   dueRound, secondDueAt, firstDueAt, slotOf, stateFor, parseShootPostback, shootPostbackData,
-  buildShootConfirmMessage, shootWhenLabel, daysToScan, type ShootBookingLike,
+  buildShootConfirmMessage, shootWhenLabel, daysToScan, dropTestState, confirmBadge, type ShootBookingLike,
 } from '../shootConfirm';
 
 const at = (s: string) => new Date(`${s}+08:00`); // 台北時間
@@ -22,8 +22,8 @@ describe('第一次：前一天 12:00', () => {
     expect(dueRound(bk(), at('2026-12-09T22:00'))).toBeNull();
     expect(dueRound(bk(), at('2026-12-10T08:00'))).toBe('first');
   });
-  it('取消、改期、完成的不發', () => {
-    for (const status of ['cancelled', 'postponed', 'completed']) {
+  it('取消、改期的不發', () => {
+    for (const status of ['cancelled', 'postponed']) {
       expect(dueRound(bk({ status }), at('2026-12-09T12:00'))).toBeNull();
     }
   });
@@ -121,5 +121,35 @@ describe('卡片', () => {
   });
   it('要查今天和明天', () => {
     expect(daysToScan(at('2026-12-31T12:00'))).toEqual(['2026-12-31', '2027-01-01']);
+  });
+});
+
+describe('測試模式的紀錄不能影響正式', () => {
+  const sent = { id: 'b1', vendorId: 'v', scheduledDate: '2026-12-18', startTime: '14:00', status: 'booked',
+    clientConfirm: { slot: '2026-12-18 14:00', test: true, firstSentAt: '2026-12-17T04:00:00.000Z' } };
+  const now = new Date('2026-12-17T05:00:00.000Z');
+
+  it('測試發過、還在測試 → 不會每個整點重發', () => {
+    expect(dueRound(dropTestState(sent, false), now)).toBeNull();
+  });
+  it('切成正式 → 業主仍會收到第一次', () => {
+    expect(dueRound(dropTestState(sent, true), now)).toBe('first');
+  });
+  it('正式發過的紀錄照算，不會重發', () => {
+    const live = { ...sent, clientConfirm: { ...sent.clientConfirm, test: undefined } };
+    expect(dueRound(dropTestState(live, true), now)).toBeNull();
+  });
+  it('行事曆不會因為測試顯示「等業主回覆」', () => {
+    expect(confirmBadge(sent)).toBeNull();
+  });
+});
+
+describe('未來的場次被誤標完成', () => {
+  it('日子還沒到 → 照樣發（又生 12/19）', () => {
+    expect(dueRound(bk({ status: 'completed' }), at('2026-12-09T12:00'))).toBe('first');
+  });
+  it('當天已按完成、或已取消 → 不發', () => {
+    expect(dueRound(bk({ status: 'completed' }), at('2026-12-10T09:00'))).toBeNull();
+    expect(dueRound(bk({ status: 'cancelled' }), at('2026-12-09T12:00'))).toBeNull();
   });
 });

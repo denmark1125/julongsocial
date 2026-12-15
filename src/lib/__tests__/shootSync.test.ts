@@ -49,7 +49,7 @@ describe('planShootSync 修改／重送', () => {
     expect(p).toMatchObject({ op: 'update', id: 'b1', data: { scheduledDate: '2026-11-05', startTime: '10:00' } });
     expect(p.op === 'update' && p.data.changeLog?.at(-1)?.note).toBe('改期 11/04 14:00 → 11/05 10:00');
   });
-  it('已完成的不再改', () => expect(planShootSync(up({ title: '改' }), 'v1', [{ ...linked, status: 'completed' }], TODAY, NOW).op).toBe('none'));
+  it('已完成的不再改', () => expect(planShootSync(up({ title: '改' }), 'v1', [{ ...linked, status: 'completed', scheduledDate: TODAY }], TODAY, NOW).op).toBe('none'));
 });
 
 describe('planShootSync 刪除', () => {
@@ -57,7 +57,7 @@ describe('planShootSync 刪除', () => {
     const p = planShootSync({ uuid: 'u1', action: 'delete' }, null, [bk({ timetreeUuid: 'u1' })], TODAY, NOW);
     expect(p).toMatchObject({ op: 'update', data: { status: 'cancelled', reason: 'other', resolvedAt: NOW } });
   });
-  it('已完成的不取消', () => expect(planShootSync({ uuid: 'u1', action: 'delete' }, null, [bk({ timetreeUuid: 'u1', status: 'completed' })], TODAY, NOW).op).toBe('none'));
+  it('已完成的不取消', () => expect(planShootSync({ uuid: 'u1', action: 'delete' }, null, [bk({ timetreeUuid: 'u1', status: 'completed', scheduledDate: TODAY })], TODAY, NOW).op).toBe('none'));
   it('沒對應 → 不動', () => expect(planShootSync({ uuid: 'zz', action: 'delete' }, null, [bk({})], TODAY, NOW).op).toBe('none'));
 });
 

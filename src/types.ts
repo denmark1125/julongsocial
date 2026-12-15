@@ -1001,6 +1001,12 @@ export interface ShootBooking {
   expectedCount?: number; // 預計拍幾支
   /** 業主確認拍攝時間（2026-12-08，只由伺服器寫）。見 src/lib/shootConfirm.ts */
   clientConfirm?: import('./lib/shootConfirm').ShootConfirmState;
+  /** 藏鏡人出發前確認（2026-12-15，只由伺服器寫）。見 src/lib/shootStaffCheck.ts */
+  staffConfirm?: import('./lib/shootStaffCheck').ShootStaffState;
+  /** 收工回報（只由伺服器寫）。見 src/lib/shootWrap.ts；支數寫在 deliveredCount */
+  wrapUp?: import('./lib/shootWrap').ShootWrapState;
+  /** 在 LINE 改過時間、TimeTree 還是舊時間 from（「YYYY-MM-DD HH:mm」）→ 同步時不蓋回去 */
+  timeOverride?: { from: string } | null;
 }
 
 // TimeTree 上「拍攝」以外、要顯示在拍攝行事曆的行程（諮詢／簽約／會議／數據分析，

@@ -65,9 +65,12 @@ export function planShootSync(
   const linked = bookings.find(b => b.timetreeUuid === change.uuid);
   const log = (b: ShootBooking | undefined, note: string) => [...(b?.changeLog || []), { at: nowIso, by: BY, note }];
 
+  // 日子還沒到卻標完成的是舊邏輯誤標（又生 12/19），仍是待拍：改期、刪除要照樣同步，不然會拿舊時間通知客戶
+  const mismarked = linked?.status === 'completed' && linked.scheduledDate > today;
+
   if (change.action === 'delete') {
     if (!linked) return { op: 'none', reason: '沒有對應的預約' };
-    if (linked.status !== 'booked') return { op: 'none', reason: `預約已${linked.status}` };
+    if (linked.status !== 'booked' && !mismarked) return { op: 'none', reason: `預約已${linked.status}` };
     return {
       op: 'update', id: linked.id!,
       data: { status: 'cancelled', reason: 'other', resolvedAt: nowIso, changeLog: log(linked, 'TimeTree 刪除了這筆行程') },
@@ -80,10 +83,23 @@ export function planShootSync(
   const title = change.title || '';
 
   if (linked) {
-    if (linked.status !== 'booked') return { op: 'none', reason: `預約已${linked.status}` };
+    if (linked.status !== 'booked' && !mismarked) return { op: 'none', reason: `預約已${linked.status}` };
+    // 藏鏡人在 LINE 改過時間、TimeTree 還沒跟著改：送來的仍是舊時間就不要蓋回去。
+    // TimeTree 真的改成別的時間 → 以 TimeTree 為準，取消這個保護
+    if (linked.timeOverride) {
+      const incoming = `${date} ${time || '整天'}`;
+      if (incoming === linked.timeOverride.from) {
+        if ((linked.title || '') === title && linked.vendorId === vendorId) return { op: 'none', reason: '時間已在 LINE 改過' };
+        return { op: 'update', id: linked.id!, data: { vendorId, title, changeLog: log(linked, `標題改成「${title}」`) } };
+      }
+    }
     const same = linked.scheduledDate === date && (linked.startTime || '') === (time || '')
       && linked.vendorId === vendorId && (linked.title || '') === title;
-    if (same) return { op: 'none', reason: '沒有變動' };
+    if (same) {
+      // TimeTree 已改成跟 LINE 一樣的時間：保護可以拿掉了
+      if (linked.timeOverride) return { op: 'update', id: linked.id!, data: { timeOverride: null } };
+      return { op: 'none', reason: '沒有變動' };
+    }
     const notes: string[] = [];
     if (linked.scheduledDate !== date || (linked.startTime || '') !== (time || '')) {
       notes.push(`改期 ${fmt(linked.scheduledDate, linked.startTime)} → ${fmt(date, time)}`);
@@ -92,6 +108,8 @@ export function planShootSync(
     if ((linked.title || '') !== title) notes.push(`標題改成「${title}」`);
     const data: Partial<ShootBooking> = { scheduledDate: date, vendorId, title, changeLog: log(linked, notes.join('、')) };
     if (time) data.startTime = time;
+    if (mismarked) data.status = 'booked';
+    if (linked.timeOverride) data.timeOverride = null;
     // 人員／備註是從舊標題帶出來、沒被人手改過，才跟著新標題更新
     const before = parseTitleSuffix(linked.title || '');
     const after = parseTitleSuffix(title);
