@@ -28,6 +28,7 @@ import { isBookingChange, isShootUpcoming, planShootSync, toCalendarEvent, type 
 import { buildCheckPlan, runPublishAudit } from "./src/lib/publishAuditJob.js";
 import { lastShootDate } from "./src/lib/lastShoot.js";
 import { NOTIFY_KIND_MAP, resolveNotifyMode, resolvePerVendorMode, type NotifyMode, type NotifyRules } from "./src/lib/notify/kinds.js";
+import { payableMessage, shouldRemindPayable } from "./src/lib/notify/payableNotice.js";
 import { textToFlex, finalizeMessages, type FlexOptions } from "./src/lib/notify/flexCard.js";
 import { buildShootConfirmMessage, daysToScan, dueRound, parseShootPostback, shootReplyText, slotCode, slotOf, staffShootText, stateFor, startAt, type ShootBookingLike } from "./src/lib/shootConfirm.js";
 import { chaseMessage, chaseTimeFor, directAssetId, pickChases, type ChaseItem, type ChasePost } from "./src/lib/notify/reviewChase.js";
@@ -3294,6 +3295,42 @@ app.post("/api/notify/flow-event", async (req, res) => {
   }
 });
 
+/**
+ * 剪輯費等董事付款（2026-12-15）。規則與文字在 src/lib/notify/payableNotice.ts。
+ * 董事還沒綁 LINE 時改推管理者並註明，不要無聲漏掉。
+ */
+async function pushPayableNotice(kind: "new" | "reminder", now = new Date()): Promise<{ sent: number; reachedChairman: boolean }> {
+  const none = { sent: 0, reachedChairman: false };
+  const invoices = (await adminDb.collection("editorInvoices").where("status", "in", ["approved", "released", "payment_processing"]).get()).docs.map((d: any) => d.data());
+  if (kind === "reminder" && !shouldRemindPayable(invoices, now)) return none;
+  const text = payableMessage(invoices, kind, now, PUBLIC_BASE_URL);
+  if (!text) return none;
+  const chairmen = await userTargetsByRoles(["chairman"]);
+  const targets = chairmen.length ? chairmen : (await ownerTargets()).map((t) => ({ ...t, label: "董事（還沒綁 LINE，先發管理者）" }));
+  const r = await notify("payable_waiting", targets,
+    [textToFlex(text, { footnote: chairmen.length ? undefined : "董事還沒綁 LINE，先通知管理者" })], text.split("\n")[0]);
+  return { sent: r.sent, reachedChairman: r.mode === "live" && chairmen.length > 0 && r.sent > 0 };
+}
+
+// 主管按「請款單送審」後前端呼叫。內容由伺服器重讀請款單組出來，不採用前端的文字或金額。
+// 只認「這個人在 10 分鐘內剛送審的單」，避免被拿來重複推播。
+app.post("/api/notify/payable-approved", async (req, res) => {
+  try {
+    const me = await requireUser(req);
+    if (me.role !== "engineer" && me.role !== "manager") return res.status(403).json({ error: "只有主管可以用" });
+    const invoiceId = String(req.body?.invoiceId || "");
+    const inv: any = invoiceId && !invoiceId.includes("/") ? (await adminDb.collection("editorInvoices").doc(invoiceId).get()).data() : null;
+    if (inv?.status !== "approved" || inv.approvedByUid !== me.uid || Date.now() - Date.parse(inv.approvedAt) > 10 * 60_000) {
+      return res.status(400).json({ error: "這張單不是剛送審的" });
+    }
+    res.json(await pushPayableNotice("new"));
+  } catch (e: any) {
+    if (e?.httpStatus) return sendAuthError(res, e);
+    console.error("payable-approved notify failed", e);
+    res.status(500).json({ error: e.message || "unknown error" });
+  }
+});
+
 // 每日掃「卡住的片」：業主拖太久、以及快到發布日卻還沒走到可排程。
 // 這是老闆最痛的那一刀——過去要等小編排程時才發現沒片，那時候已經來不及了。
 // 每日交片彙總：昨天到今天有哪些片「交片送審」或「上傳雲端」，一天推一則。
@@ -3406,6 +3443,13 @@ app.get("/api/cron/flow-digest-push", async (req, res) => {
     reminders = await pushReviewReminders(PUBLIC_BASE_URL);
   } catch (e: any) {
     console.error("review reminders failed", e);
+  }
+
+  // 剪輯費送審後一直沒付款 → 上班日提醒董事（失敗不影響其他通知）
+  try {
+    await pushPayableNotice("reminder");
+  } catch (e: any) {
+    console.error("payable reminder failed", e);
   }
 
   try {

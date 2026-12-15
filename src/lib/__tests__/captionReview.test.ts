@@ -71,10 +71,24 @@ describe('buildCaptionReviewMessage', () => {
     expect(m.contents.type).toBe('bubble');
     expect(JSON.stringify(m.contents.body)).toContain('第一行\\n第二行 #tag');
     const actions = m.contents.footer.contents.map((b: any) => b.action);
-    expect(actions.map((a: any) => a.type)).toEqual(['postback', 'uri']);
+    expect(actions.map((a: any) => a.type)).toEqual(['postback', 'uri', 'clipboard']);
     expect(parseCaptionPostback(actions[0].data)).toEqual({ action: 'ok', postId: 'p1' });
     expect(actions[1].label).toContain('我要修改');
     expect(actions[1].uri).toContain('p=p1');
+    expect(actions[2].clipboardText).toBe('第一行\n第二行 #tag');
+  });
+
+  it('複製文案：1,000 字以內直接複製；超過（LINE 上限）改開網頁，不放會讓整則被拒的按鈕', () => {
+    const ok: any = buildCaptionReviewMessage([card({ content: '字'.repeat(1000) })]);
+    const a1 = ok.contents.footer.contents.map((b: any) => b.action).find((a: any) => a.label.includes('複製文案'));
+    expect(a1.type).toBe('clipboard');
+    expect(a1.clipboardText).toHaveLength(1000);
+    const long: any = buildCaptionReviewMessage([card({ content: '字'.repeat(1001) })]);
+    const actions = long.contents.footer.contents.map((b: any) => b.action);
+    expect(actions.some((a: any) => a.type === 'clipboard')).toBe(false);
+    const a2 = actions.find((a: any) => a.label.includes('複製文案'));
+    expect(a2.type).toBe('uri');
+    expect(a2.uri).toContain('p=p1');
   });
 
   it('第二次送審標「修改版」', () => {

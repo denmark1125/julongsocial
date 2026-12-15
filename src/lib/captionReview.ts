@@ -101,6 +101,8 @@ export const CAPTION_MAX_LEN = 2200;
  * 2,200 字一張約 7KB，遠低於單張 30KB；多篇時一則 carousel 的 50KB 裝不下就拆成好幾則（同一次推播最多 5 則）。
  */
 const CAROUSEL_MAX_BYTES = 45_000;
+/** LINE clipboard 動作的 clipboardText 上限（字元） */
+const LINE_CLIPBOARD_MAX = 1000;
 // LINE 一次推播最多 5 則；測試模式前面會多一則「［測試］…」，所以卡片最多 4 則
 const PUSH_MESSAGES_MAX = 4;
 /** LINE carousel 一則最多 12 張 */
@@ -215,6 +217,14 @@ function captionBubble(info: CaptionCardInfo) {
         // 改文案一律到網頁（11-18 使用者：LINE 卡片的字不能複製；「按要修改後 10 分鐘內的話收成意見」業主跟別人聊天會錯亂）
         { type: 'button', style: 'secondary', height: 'sm',
           action: { type: 'uri', label: '✏️ 我要修改（改字或留言）', uri: info.pageUrl } },
+        // 12-08：業主（縈寶）會把文案貼到自己的貼文，但卡片上的字不能長按複製 → 給一顆「複製文案」。
+        // LINE 複製按鈕上限 1,000 字、超過整則推播會被拒（且電腦版 LINE 不支援複製按鈕），
+        // 所以太長的改開網頁，網頁上文案框右上角有「複製」
+        ...(!full ? [] : [full.length <= LINE_CLIPBOARD_MAX
+          ? { type: 'button', style: 'link', height: 'sm',
+              action: { type: 'clipboard', label: '📋 複製文案', clipboardText: full } }
+          : { type: 'button', style: 'link', height: 'sm',
+              action: { type: 'uri', label: '📋 複製文案（開網頁）', uri: info.pageUrl } }]),
         ...(info.videoUrl ? [{ type: 'button', style: 'link', height: 'sm',
           action: { type: 'uri', label: '▶ 看影片', uri: info.videoUrl } }] : []),
       ],

@@ -6,8 +6,8 @@ import { EditorInvoice } from '../types';
 
 /**
  * 剪輯費進度表（2026-11 使用者：「畫一個進度表讓董事知道目前卡在哪」）。
- * 四站：剪輯師送審 → 主管審核 → 董事放行 → 付款完成（董事匯款後按）。
- * 目前站＝最前面還有錢停著的那一站；它前面的站全部清空才算走過（打勾）。全部付清＝四站都打勾。
+ * 三站：剪輯師送審 → 主管審核 → 董事付款（匯款後按付款完成；2026-12-15 放行併入付款）。
+ * 目前站＝最前面還有錢停著的那一站；它前面的站全部清空才算走過（打勾）。全部付清＝三站都打勾。
  * 主管的應付頁、董事電腦版（同一個 EditorPayables）、董事手機版共用。
  */
 
@@ -20,7 +20,7 @@ const money = (n: number) => `$${n.toLocaleString()}`;
  * invoices 傳該月、已排除作廢的單。
  */
 export default function BillingProgress({ month, summaries, invoices = [] }: { month: string; summaries: EditorMonthSummary[]; invoices?: EditorInvoice[] }) {
-  const latest = (k: 'submittedAt' | 'approvedAt' | 'releasedAt' | 'paidAt') =>
+  const latest = (k: 'submittedAt' | 'approvedAt' | 'paidAt') =>
     invoices.map(i => i[k]).filter((x): x is string => !!x).sort().pop();
   const pick = (amt: (r: EditorMonthSummary) => number, cnt: (r: EditorMonthSummary) => number) => ({
     amount: summaries.reduce((n, r) => n + amt(r), 0),
@@ -30,8 +30,7 @@ export default function BillingProgress({ month, summaries, invoices = [] }: { m
   const steps: Step[] = [
     { key: 'edit', label: '剪輯師送審', short: '送審', who: '剪輯師', at: latest('submittedAt'), ...pick(r => r.unsubmittedAmount, r => r.unsubmittedCount) },
     { key: 'mgr', label: '主管審核', short: '主管', who: '主管', at: latest('approvedAt'), ...pick(r => r.submittedAmount, r => r.submittedCount) },
-    { key: 'boss', label: '董事放行', short: '董事', who: '董事', at: latest('releasedAt'), ...pick(r => r.approvedAmount, r => r.approvedCount) },
-    { key: 'pay', label: '付款完成', short: '付款', who: '董事', at: latest('paidAt'), ...pick(r => r.releasedAmount + r.processingAmount, r => r.releasedCount + r.processingCount) },
+    { key: 'pay', label: '董事付款', short: '付款', who: '董事', at: latest('paidAt'), ...pick(r => r.approvedAmount + r.releasedAmount + r.processingAmount, r => r.approvedCount + r.releasedCount + r.processingCount) },
   ];
   const total = summaries.reduce((n, r) => n + r.totalAmount, 0);
   if (total === 0) return null;
@@ -102,15 +101,13 @@ function StepsRow({ steps, currentIdx }: { steps: Step[]; currentIdx: number }) 
  */
 export function InvoiceProgress({ inv }: { inv: EditorInvoice }) {
   const idx = inv.status === 'submitted' ? 1
-    : inv.status === 'approved' ? 2
-    : inv.status === 'released' || inv.status === 'payment_processing' ? 3
-    : -1; // paid
+    : inv.status === 'paid' ? -1
+    : 2;
   const none = { amount: 0, count: 0, names: [] as string[] };
   const steps: Step[] = [
     { key: 'edit', label: '剪輯師送審', short: '送審', who: '剪輯師', at: inv.submittedAt, ...none },
     { key: 'mgr', label: '主管審核', short: '主管', who: '主管', at: inv.approvedAt, ...none },
-    { key: 'boss', label: '董事放行', short: '董事', who: '董事', at: inv.releasedAt, ...none },
-    { key: 'pay', label: '付款完成', short: '付款', who: '董事', at: inv.paidAt, ...none },
+    { key: 'pay', label: '董事付款', short: '付款', who: '董事', at: inv.paidAt, ...none },
   ];
   return <StepsRow steps={steps} currentIdx={idx} />;
 }

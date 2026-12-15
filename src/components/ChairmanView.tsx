@@ -1,18 +1,19 @@
 import { isShootDone, isShootUpcoming } from '../lib/shootSync';
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, doc, onSnapshot, updateDoc, writeBatch } from 'firebase/firestore';
+import { collection, onSnapshot } from 'firebase/firestore';
 import { addDays, addMonths, addWeeks, format, parseISO, startOfMonth, startOfWeek } from 'date-fns';
 import { AlertTriangle, Camera, ChevronDown, ChevronLeft, ChevronRight, CheckCircle2, Film, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { auth, db } from '../firebase';
+import { db } from '../firebase';
 import { useLiveCollection } from '../lib/liveData';
 import { isInternalWork } from '../lib/editorRoster';
 import { buildDeficitRows, DeficitRow } from '../lib/vendorDeficitRows';
 import {
   getAssetFee, getBillableEditorId, getBillingMonth, isBillable, monthLabel, summarizeByEditor, defaultBillingMonth, getWorkingEditorId,
 } from '../lib/editorBilling';
+import { awaitingPayment, payInvoice } from '../lib/payInvoice';
 import { groupRowsByVendor } from './EditorStatementPdf';
 import EditorPayables from './EditorPayables';
 import BillingProgress from './BillingProgress';
@@ -26,9 +27,9 @@ function cn(...inputs: ClassValue[]) {
 /**
  * 會長（老闆的老闆）專用的三個頁籤（2026-11），掛在左側選單：
  *   chairmanDeficit  欠片狀況 ── 每個 IP 現在欠幾支（跟製作進度頁同一個函式算）
- *   chairmanBilling  剪輯費   ── 某月要付多少；流程＝剪輯師送審 → 主管請款單送審 → 會長款項放行 → 主管付款
+ *   chairmanBilling  剪輯費   ── 某月要付多少；流程＝剪輯師送審 → 主管請款單送審 → 董事匯款後按付款完成
  *   chairmanCalendar 發片行事曆 ── 一週一頁，每個 IP 哪天發了、沒發、已排程、拍攝
- * 除了「款項放行」以外不寫任何資料。用詞一律白話，不要系統術語。
+ * 除了「付款完成」以外不寫任何資料。用詞一律白話，不要系統術語。
  */
 
 export type ChairmanSection = 'chairmanDeficit' | 'chairmanBilling' | 'chairmanCalendar';
@@ -190,18 +191,16 @@ function DeficitCard({ r }: { r: DeficitRow }) {
 // ───────────────────────────── 剪輯費 ─────────────────────────────
 
 /** 給會長看的白話狀態 */
-type PlainStatus = 'notYet' | 'manager' | 'you' | 'released' | 'paying' | 'paid';
+type PlainStatus = 'notYet' | 'manager' | 'you' | 'paid';
 const PLAIN: Record<PlainStatus, { label: string; cls: string }> = {
   notYet: { label: '剪輯師還沒請款', cls: 'bg-gray-100 text-gray-600' },
   manager: { label: '等主管送審', cls: 'bg-amber-50 text-amber-700' },
-  you: { label: '等您放行', cls: 'bg-orange-100 text-orange-700' },
-  released: { label: '已放行，待付款', cls: 'bg-teal-50 text-teal-700' },
-  paying: { label: '已放行，待付款', cls: 'bg-teal-50 text-teal-700' },
+  you: { label: '等您付款', cls: 'bg-orange-100 text-orange-700' },
   paid: { label: '已付清', cls: 'bg-green-50 text-green-700' },
 };
-const PLAIN_ORDER: PlainStatus[] = ['you', 'manager', 'notYet', 'released', 'paying', 'paid'];
+const PLAIN_ORDER: PlainStatus[] = ['you', 'manager', 'notYet', 'paid'];
 const fromInvoice = (s: EditorInvoice['status']): PlainStatus =>
-  s === 'submitted' ? 'manager' : s === 'approved' ? 'you' : s === 'released' ? 'released' : s === 'payment_processing' ? 'paying' : 'paid';
+  s === 'submitted' ? 'manager' : awaitingPayment({ status: s }) ? 'you' : 'paid';
 
 type PieceRow = { key: string; vendorName: string; title: string; uploadedAt?: string; tierLabel?: string; amount: number; status: 'paid'; plain: PlainStatus };
 
@@ -216,7 +215,6 @@ function BillingTab() {
   const [invoices, setInvoices] = useState<EditorInvoice[]>([]);
   const [month, setMonth] = useState(previousMonth);
   const [openEditor, setOpenEditor] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => onSnapshot(
@@ -227,12 +225,12 @@ function BillingTab() {
 
   const videoAssets = useMemo(() => assets.filter(a => a.type === 'video'), [assets]);
 
-  // 打開時停在哪個月：跟電腦版（EditorPayables）同一套——有單等放行的最早月份優先，否則上個月沒結清就上個月，再不然本月
+  // 打開時停在哪個月：跟電腦版（EditorPayables）同一套——有單等付款的最早月份優先，否則上個月沒結清就上個月，再不然本月
   const [invoicesLoaded, setInvoicesLoaded] = useState(false);
   const [autoMonthDone, setAutoMonthDone] = useState(false);
   useEffect(() => {
     if (autoMonthDone || !invoicesLoaded || assets.length === 0) return;
-    const waiting = invoices.filter(i => i.status === 'approved').map(i => i.billingMonth).sort();
+    const waiting = invoices.filter(awaitingPayment).map(i => i.billingMonth).sort();
     setMonth(waiting[0] ?? defaultBillingMonth(m => summarizeByEditor(m, videoAssets, vendors, () => '', invoices, editors)
       .some(r => r.totalAmount - r.paidAmount > 0)));
     setAutoMonthDone(true);
@@ -274,51 +272,23 @@ function BillingTab() {
   const byPlain: Record<PlainStatus, number> = {
     notYet: summaries.reduce((n, r) => n + r.unsubmittedAmount, 0),
     manager: summaries.reduce((n, r) => n + r.submittedAmount, 0),
-    you: summaries.reduce((n, r) => n + r.approvedAmount, 0),
-    released: summaries.reduce((n, r) => n + r.releasedAmount, 0),
-    paying: summaries.reduce((n, r) => n + r.processingAmount, 0),
+    you: summaries.reduce((n, r) => n + r.approvedAmount + r.releasedAmount + r.processingAmount, 0),
     paid: summaries.reduce((n, r) => n + r.paidAmount, 0),
   };
 
-  const toRelease = monthInvoices.filter(i => i.status === 'approved');
-  const toReleaseTotal = toRelease.reduce((n, i) => n + i.totalAmount, 0);
-
   // 付款完成（董事匯款後自己按，2026-11）：一張一張按，防呆要勾「已實際匯款」
-  const toPay = monthInvoices.filter(i => i.status === 'released' || i.status === 'payment_processing');
+  const toPay = monthInvoices.filter(awaitingPayment);
   const [payTarget, setPayTarget] = useState<EditorInvoice | null>(null);
   const [payAck, setPayAck] = useState(false);
   const markPaid = async (inv: EditorInvoice) => {
-    const uid = auth.currentUser?.uid;
-    if (!uid) return;
     setBusy(true);
     try {
-      await updateDoc(doc(db, 'editorInvoices', inv.id!), { status: 'paid', paidAt: new Date().toISOString(), paidByUid: uid });
+      await payInvoice(inv);
       toast.success(`已付款完成：${inv.editorName} ${money(inv.totalAmount)}`);
       setPayTarget(null);
     } catch (e) {
       console.error('mark paid failed:', e);
       toast.error('送出失敗，請稍後再試或聯絡工程師');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const release = async () => {
-    const uid = auth.currentUser?.uid;
-    if (!uid || toRelease.length === 0) return;
-    setBusy(true);
-    try {
-      const now = new Date().toISOString();
-      const batch = writeBatch(db);
-      for (const inv of toRelease) {
-        batch.update(doc(db, 'editorInvoices', inv.id!), { status: 'released', releasedAt: now, releasedByUid: uid });
-      }
-      await batch.commit();
-      toast.success(`已放行 ${monthLabel(month)} 剪輯費 ${money(toReleaseTotal)}`);
-      setConfirming(false);
-    } catch (e) {
-      console.error('release failed:', e);
-      toast.error('放行失敗，請稍後再試或聯絡工程師');
     } finally {
       setBusy(false);
     }
@@ -331,9 +301,9 @@ function BillingTab() {
       <BillingProgress month={month} summaries={summaries} invoices={monthInvoices} />
 
       {toPay.length > 0 && (
-        <Card className="px-5 py-5 border-2 border-green-200">
-          <p className="text-[17px] font-bold">已放行，匯款後請按付款完成</p>
-          <p className="text-[14px] text-gray-500 mt-0.5">按了之後剪輯師會收到已付款通知</p>
+        <Card className="px-5 py-5 border-2 border-orange-200">
+          <p className="text-[17px] font-bold">主管已審核，等您付款</p>
+          <p className="text-[14px] text-gray-500 mt-0.5">匯款後按「付款完成」，剪輯師就會收到通知</p>
           <div className="mt-3 space-y-2">
             {toPay.map(inv => (
               <div key={inv.id} className="flex items-center gap-3 rounded-xl bg-[#F5F5F0] px-4 py-3">
@@ -383,26 +353,14 @@ function BillingTab() {
         )}
       </Card>
 
-      {toRelease.length > 0 ? (
-        <Card className="px-5 py-5 border-2 border-orange-200">
-          <p className="text-[17px] font-bold">主管已送審，等您款項放行</p>
-          <p className="text-[15px] text-gray-500 mt-0.5">放行後請匯款給剪輯師，匯完按「付款完成」</p>
-          <button
-            onClick={() => setConfirming(true)}
-            className="mt-4 w-full py-4 rounded-xl text-white text-[18px] font-bold shadow flex items-center justify-center gap-2"
-            style={{ background: OLIVE }}
-          >
-            <CheckCircle2 size={21} /> 款項放行 {money(toReleaseTotal)}
-          </button>
-        </Card>
-      ) : (
+      {toPay.length === 0 && (
         <Card className="px-5 py-4">
           {byPlain.manager > 0 ? (<>
             <p className="text-[16px] font-bold text-amber-700">剪輯師已送出請款，主管還沒送審</p>
-            <p className="text-[14px] text-gray-500 mt-0.5">有 {money(byPlain.manager)} 等主管送審，請提醒主管。送審後這裡會出現「款項放行」按鈕</p>
+            <p className="text-[14px] text-gray-500 mt-0.5">有 {money(byPlain.manager)} 等主管送審，請提醒主管。送審後這裡會出現「付款完成」按鈕</p>
           </>) : (<>
-            <p className="text-[16px] font-bold text-gray-600">目前沒有要您放行的款項</p>
-            <p className="text-[14px] text-gray-500 mt-0.5">主管送審後，這裡會出現「款項放行」按鈕</p>
+            <p className="text-[16px] font-bold text-gray-600">目前沒有等您付款的款項</p>
+            <p className="text-[14px] text-gray-500 mt-0.5">主管送審後，這裡會出現「付款完成」按鈕</p>
           </>)}
         </Card>
       )}
@@ -460,32 +418,6 @@ function BillingTab() {
         {summaries.length === 0 && <Card className="py-10 text-center text-gray-400">這個月沒有剪輯費</Card>}
       </div>
 
-      {confirming && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center sm:p-4" onClick={() => !busy && setConfirming(false)}>
-          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h3 className="text-[19px] font-bold whitespace-nowrap">確認放行{monthLabel(month)}剪輯費</h3>
-              <button onClick={() => setConfirming(false)} disabled={busy} className="p-1.5 rounded-lg hover:bg-black/5 text-gray-400"><X size={20} /></button>
-            </div>
-            <div className="divide-y divide-black/5 border border-black/5 rounded-xl overflow-hidden">
-              {toRelease.map(i => (
-                <div key={i.id} className="px-4 py-3 flex items-center justify-between gap-3 text-[16px]">
-                  <span className="truncate">{i.editorName}・{i.itemCount} 支</span>
-                  <span className="tabular-nums font-bold whitespace-nowrap">{money(i.totalAmount)}</span>
-                </div>
-              ))}
-              <div className="px-4 py-3.5 flex items-center justify-between gap-3 bg-[#F5F5F0]">
-                <span className="font-bold whitespace-nowrap">合計</span>
-                <span className="text-[22px] font-bold tabular-nums whitespace-nowrap">{money(toReleaseTotal)}</span>
-              </div>
-            </div>
-            <p className="text-[15px] text-gray-500">放行後，主管就會安排付款給剪輯師。</p>
-            <button onClick={release} disabled={busy} className="w-full py-4 rounded-xl text-white text-[18px] font-bold flex items-center justify-center gap-2 disabled:opacity-50" style={{ background: OLIVE }}>
-              <CheckCircle2 size={21} /> {busy ? '放行中…' : '確認放行'}
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

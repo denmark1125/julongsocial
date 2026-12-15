@@ -24,6 +24,8 @@ import toast from 'react-hot-toast';
 import { toJpeg } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import BillingProgress from './BillingProgress';
+import { notifyPayableApproved } from '../lib/payableNotify';
+import { awaitingPayment, payInvoice } from '../lib/payInvoice';
 import EditorStatementPdf, {
   STATEMENT_STATUS_LABEL, groupRowsByVendor, type StatementMeta, type StatementRow, type StatementStatus,
 } from './EditorStatementPdf';
@@ -42,7 +44,7 @@ const STATUS_BADGE: Record<StatementStatus, string> = {
 
 /**
  * chairman＝會長的電腦版（2026-11，使用者：「設定跟主管差不多的介面」）。同一個畫面、同一套數字，
- * 但只能看、匯出、款項放行；送審／付款／作廢／調金額／舊帳盤點一律不出現（規則層也擋）。
+ * 但只能看、匯出、付款完成；送審／作廢／調金額／舊帳盤點一律不出現（規則層也擋）。
  */
 export default function EditorPayables({ chairman = false }: { chairman?: boolean } = {}) {
   // 共用即時資料層：整個 session 只訂閱一次，切分頁不再重讀
@@ -71,13 +73,13 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
   }, []);
 
   // 打開時停在哪個月（2026-11）：月初請的是上個月的帳，停在本月每次都要手動切。
-  // 會長先停在「有單等他放行」的最早月份；其他情況上個月還有沒結清（未送單～付款中）就停上個月，否則本月。
+  // 會長先停在「有單等他付款」的最早月份；其他情況上個月還有沒結清（未送單～付款中）就停上個月，否則本月。
   // 只在資料第一次到齊時選一次，之後使用者切月份不會被拉回去。
   const [invoicesLoaded, setInvoicesLoaded] = useState(false);
   const [autoMonthDone, setAutoMonthDone] = useState(false);
   useEffect(() => {
     if (autoMonthDone || !invoicesLoaded || assets.length === 0) return;
-    const waitingMonths = chairman ? invoices.filter(i => i.status === 'approved').map(i => i.billingMonth).sort() : [];
+    const waitingMonths = chairman ? invoices.filter(awaitingPayment).map(i => i.billingMonth).sort() : [];
     if (waitingMonths.length > 0) {
       setMonth(waitingMonths[0]);
     } else {
@@ -181,11 +183,7 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
   const markPaid = async (inv: EditorInvoice) => {
     setBusyId(inv.id!);
     try {
-      await updateDoc(doc(db, 'editorInvoices', inv.id!), {
-        status: 'paid',
-        paidAt: new Date().toISOString(),
-        paidByUid: auth.currentUser?.uid || '',
-      });
+      await payInvoice(inv);
       toast.success(`已標記 ${inv.editorName} ${monthLabel(inv.billingMonth)} 付款完成，剪輯師會收到通知`);
       setPayTarget(null);
     } catch (e) {
@@ -204,31 +202,15 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
       await updateDoc(doc(db, 'editorInvoices', inv.id!), status === 'approved'
         ? { status, approvedAt: now, approvedByUid: uid }
         : { status, processingAt: now, processingByUid: uid });
-      toast.success(status === 'approved' ? '請款單已送審，等董事放行' : '已進入付款處理');
+      if (status === 'approved') {
+        const reached = await notifyPayableApproved(inv.id!);
+        toast.success(reached ? '請款單已送審，已用 LINE 通知董事' : '請款單已送審，等董事付款');
+      } else {
+        toast.success('已進入付款處理');
+      }
     } catch (e) {
       console.error('Advance invoice failed:', e);
       toast.error('操作失敗（可能是權限規則尚未部署）');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  /** 會長款項放行：approved → released。可以一張，也可以整月一次 */
-  const releaseInvoices = async (list: EditorInvoice[]) => {
-    const uid = auth.currentUser?.uid;
-    if (!uid || list.length === 0) return;
-    const total = list.reduce((n, i) => n + i.totalAmount, 0);
-    if (!window.confirm(`確定放行 ${list.length} 張請款單，合計 ${money(total)}？放行後主管就會安排付款。`)) return;
-    setBusyId(list.length === 1 ? list[0].id! : 'release-all');
-    try {
-      const now = new Date().toISOString();
-      const batch = writeBatch(db);
-      for (const inv of list) batch.update(doc(db, 'editorInvoices', inv.id!), { status: 'released', releasedAt: now, releasedByUid: uid });
-      await batch.commit();
-      toast.success(`已放行 ${money(total)}`);
-    } catch (e) {
-      console.error('release failed:', e);
-      toast.error('放行失敗，請稍後再試或聯絡工程師');
     } finally {
       setBusyId(null);
     }
@@ -379,9 +361,7 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
           上傳日: it.cloudUploadedAt ? format(parseISO(it.cloudUploadedAt), 'yyyy-MM-dd') : '',
           金額: it.amount,
           狀態: inv.status === 'paid' ? '已付款'
-            : inv.status === 'payment_processing' ? '付款處理中'
-            : inv.status === 'released' ? '已放行，待付款'
-            : inv.status === 'approved' ? '主管已送審，待董事放行'
+            : awaitingPayment(inv) ? '主管已送審，待董事付款'
             : '剪輯師已送出，待主管審核',
           使用狀態: live ? usageLabel(live) : '素材已刪除',
           請款單號: inv.id?.slice(-8).toUpperCase() || '',
@@ -393,9 +373,7 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
       剪輯師: r.editorName,
       未送單支數: r.unsubmittedCount, 未送單金額: r.unsubmittedAmount,
       待主管審核支數: r.submittedCount, 待主管審核金額: r.submittedAmount,
-      待董事放行支數: r.approvedCount, 待董事放行金額: r.approvedAmount,
-      已放行待付款支數: r.releasedCount, 已放行待付款金額: r.releasedAmount,
-      付款中支數: r.processingCount, 付款中金額: r.processingAmount,
+      待董事付款支數: r.approvedCount + r.releasedCount + r.processingCount, 待董事付款金額: r.approvedAmount + r.releasedAmount + r.processingAmount,
       已請款支數: r.paidCount, 已請款金額: r.paidAmount,
       合計支數: r.totalCount, 合計金額: r.totalAmount,
     }));
@@ -559,18 +537,14 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
   const summaryCells = [
     { label: '未送單', count: countOf('unsubmittedCount'), amount: totals.unsubmitted },
     { label: '待主管審核', count: countOf('submittedCount'), amount: totals.submitted },
-    { label: '待董事放行', count: countOf('approvedCount'), amount: totals.approved },
-    { label: '已放行待付款', count: countOf('releasedCount'), amount: totals.released },
-    { label: '付款中', count: countOf('processingCount'), amount: totals.processing },
+    { label: '待董事付款', count: countOf('approvedCount') + countOf('releasedCount') + countOf('processingCount'), amount: totals.approved + totals.released + totals.processing },
     { label: '已付款', count: countOf('paidCount'), amount: totals.paid },
   ];
 
   // ── 「輪到誰」的視覺（2026-11 使用者：剪輯師送出要跳一個待審核的提醒，不要死板板的表格）──
-  // 主管要處理的＝剪輯師剛送出的單（submitted）；會長要處理的＝主管已送審的單（approved）。
-  // 董事有兩件事：放行（approved）、匯款後按付款完成（released／舊流程留下的 payment_processing）
+  // 主管要處理的＝剪輯師剛送出的單（submitted）；董事要處理的＝主管已送審、還沒付款的單。
   const myTurnStatuses: EditorInvoice['status'][] = chairman ? ['approved', 'released', 'payment_processing'] : ['submitted'];
   const isMyTurn = (inv?: EditorInvoice) => !!inv && myTurnStatuses.includes(inv.status);
-  const needsPay = (inv: EditorInvoice) => inv.status === 'released' || inv.status === 'payment_processing';
   const myTurn = invoices
     .filter(isMyTurn)
     .sort((a, b) => (a.approvedAt || a.submittedAt || '').localeCompare(b.approvedAt || b.submittedAt || ''));
@@ -626,19 +600,14 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
                   <div>
                     <p className="text-base font-bold text-orange-900 whitespace-nowrap">
                       {chairman
-                        ? [myTurn.filter(i => i.status === 'approved').length && `主管已送審 ${myTurn.filter(i => i.status === 'approved').length} 張等您放行`, myTurn.filter(needsPay).length && `已放行 ${myTurn.filter(needsPay).length} 張待付款`].filter(Boolean).join('・')
+                        ? `主管已審核 ${myTurn.length} 張，等您付款`
                         : `有 ${myTurn.length} 張請款單等你審核`}
                     </p>
                     <p className="text-[13px] text-orange-700/80 mt-0.5">
-                      {chairman ? '放行後請匯款給剪輯師，匯完記得按「付款完成」，剪輯師那邊才會收到通知' : '確認片子與金額沒問題後，按「請款單送審」送給董事放行'}
+                      {chairman ? '匯款給剪輯師後按「付款完成」，剪輯師就會收到通知' : '確認片子與金額沒問題後，按「請款單送審」送給董事付款'}
                     </p>
                   </div>
                 </div>
-                {chairman && myTurn.filter(i => i.status === 'approved').length > 1 && (
-                  <button onClick={() => releaseInvoices(myTurn.filter(i => i.status === 'approved'))} disabled={busyId === 'release-all'} className="flex items-center gap-1.5 bg-[#5A5A40] text-white px-4 py-2 rounded-xl text-sm font-bold disabled:opacity-40 whitespace-nowrap">
-                    <CheckCircle2 size={16} /> 全部放行 {money(myTurn.filter(i => i.status === 'approved').reduce((n, i) => n + i.totalAmount, 0))}
-                  </button>
-                )}
               </div>
               <div className="divide-y divide-black/5">
                 {myTurn.map(inv => (
@@ -646,25 +615,18 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
                     <span className="w-10 h-10 rounded-full bg-[#5A5A40] text-white flex items-center justify-center font-bold shrink-0">{inv.editorName.slice(0, 1)}</span>
                     <div className="flex-1 min-w-0">
                       <p className="text-[15px] text-[#1a1a1a] truncate">
-                        {chairman && needsPay(inv)
-                          ? <>已放行 <b>{inv.editorName}</b> 的 <b>{monthLabel(inv.billingMonth)}</b>請款，<span className="text-orange-700 font-bold">待匯款</span></>
-                          : chairman
+                        {chairman
                           ? <>主管已審核 <b>{inv.editorName}</b> 的 <b>{monthLabel(inv.billingMonth)}</b>請款</>
                           : <><b>{inv.editorName}</b> 送出了 <b>{monthLabel(inv.billingMonth)}</b>請款</>}
                       </p>
                       <p className="text-[13px] text-gray-500 whitespace-nowrap">
-                        {inv.itemCount} 支・<span className="font-bold text-[#1a1a1a] tabular-nums">{money(inv.totalAmount)}</span>・{ago(chairman ? (needsPay(inv) ? (inv.releasedAt || inv.processingAt) : inv.approvedAt) : inv.submittedAt)}
+                        {inv.itemCount} 支・<span className="font-bold text-[#1a1a1a] tabular-nums">{money(inv.totalAmount)}</span>・{ago(chairman ? inv.approvedAt : inv.submittedAt)}
                       </p>
                     </div>
                     <button onClick={() => goToInvoice(inv)} className="flex items-center gap-1 px-3 py-2 rounded-xl border border-black/10 text-[13px] font-bold text-[#5A5A40] hover:bg-black/[0.03] whitespace-nowrap">
                       {chairman ? '看明細' : '去審核'} <ArrowRight size={14} />
                     </button>
-                    {chairman && inv.status === 'approved' && (
-                      <button onClick={() => releaseInvoices([inv])} disabled={busyId === inv.id || busyId === 'release-all'} className="flex items-center gap-1 bg-[#5A5A40] text-white px-3 py-2 rounded-xl text-[13px] font-bold disabled:opacity-40 whitespace-nowrap">
-                        <CheckCircle2 size={14} /> 放行
-                      </button>
-                    )}
-                    {chairman && needsPay(inv) && (
+                    {chairman && (
                       <button onClick={() => { setPayAck(false); setPayTarget(inv); }} className="flex items-center gap-1 bg-green-700 text-white px-3 py-2 rounded-xl text-[13px] font-bold whitespace-nowrap">
                         <CheckCircle2 size={14} /> 付款完成
                       </button>
@@ -681,7 +643,7 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
                 <p className="text-[15px] font-bold text-amber-900">
                   {stuckAtManager.map(i => i.editorName).filter((n, idx, a) => a.indexOf(n) === idx).join('、')} 已送出 {stuckAtManager.length} 張請款（{money(stuckAtManager.reduce((n, i) => n + i.totalAmount, 0))}），主管還沒送審
                 </p>
-                <p className="text-[13px] text-amber-700 mt-0.5">請提醒主管確認後按「請款單送審」，送審後會出現在上面讓您放行。</p>
+                <p className="text-[13px] text-amber-700 mt-0.5">請提醒主管確認後按「請款單送審」，送審後會出現在上面讓您付款。</p>
               </div>
             </div>
           )}
@@ -689,7 +651,7 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
       ) : (
         <div className="bg-white rounded-2xl border border-black/5 px-5 py-4 flex items-center gap-3">
           <span className="w-8 h-8 rounded-full bg-green-50 text-green-600 flex items-center justify-center shrink-0"><CheckCircle2 size={18} /></span>
-          <p className="text-[14px] text-gray-600">{chairman ? '目前沒有等您放行的請款，主管送審後會出現在這裡。' : '請款單都處理完了，剪輯師送出新的請款會出現在這裡。'}</p>
+          <p className="text-[14px] text-gray-600">{chairman ? '目前沒有等您付款的請款，主管送審後會出現在這裡。' : '請款單都處理完了，剪輯師送出新的請款會出現在這裡。'}</p>
         </div>
       )}
 
@@ -928,7 +890,7 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
                       {isMyTurn(inv) && (
                         <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-orange-500 text-white text-[12px] font-bold whitespace-nowrap">
                           <span className="relative flex h-2 w-2"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75" /><span className="relative inline-flex rounded-full h-2 w-2 bg-white" /></span>
-                          {chairman ? (needsPay(inv!) ? '待您付款' : '待您放行') : '待你審核'}
+                          {chairman ? '待您付款' : '待你審核'}
                         </span>
                       )}
                       <span className="font-bold text-gray-700 whitespace-nowrap">
@@ -945,17 +907,13 @@ export default function EditorPayables({ chairman = false }: { chairman?: boolea
                         <span className="text-gray-500 whitespace-nowrap">整張單 {inv.itemCount} 支 · {money(inv.totalAmount)}</span>
                       )}
                     </div>
-                    {chairman && inv?.status === 'approved' && (
-                      <button onClick={() => releaseInvoices([inv])} disabled={busyId === inv.id || busyId === 'release-all'} className="flex items-center gap-1 bg-[#5A5A40] text-white px-3 py-1.5 rounded-lg text-[13px] font-bold disabled:opacity-40 whitespace-nowrap"><CheckCircle2 size={12} /> 款項放行</button>
-                    )}
-                    {chairman && inv && needsPay(inv) && (
+                    {chairman && inv && awaitingPayment(inv) && (
                       <button onClick={() => { setPayAck(false); setPayTarget(inv); }} className="flex items-center gap-1 bg-green-700 text-white px-3 py-1.5 rounded-lg text-[13px] font-bold whitespace-nowrap"><CheckCircle2 size={12} /> 付款完成</button>
                     )}
                     {!chairman && inv && inv.status !== 'paid' && (
                       <div className="flex items-center gap-1.5">
-                        {inv.status === 'submitted' && <button onClick={() => advanceInvoice(inv, 'approved')} disabled={busyId === inv.id} className="bg-blue-700 text-white px-3 py-1.5 rounded-lg text-[13px] font-bold disabled:opacity-40 whitespace-nowrap" title="確認審核過片子與金額，送給董事放行">請款單送審</button>}
-                        {inv.status === 'approved' && <span className="px-3 py-1.5 rounded-lg text-[13px] font-bold bg-gray-100 text-gray-500 whitespace-nowrap" title="主管送審後要等董事放行，才能開始付款">等董事放行</span>}
-                        {(inv.status === 'released' || inv.status === 'payment_processing') && <span className="px-3 py-1.5 rounded-lg text-[13px] font-bold bg-gray-100 text-gray-500 whitespace-nowrap" title="董事放行後由董事匯款並按付款完成">等董事付款</span>}
+                        {inv.status === 'submitted' && <button onClick={() => advanceInvoice(inv, 'approved')} disabled={busyId === inv.id} className="bg-blue-700 text-white px-3 py-1.5 rounded-lg text-[13px] font-bold disabled:opacity-40 whitespace-nowrap" title="確認審核過片子與金額，送給董事付款">請款單送審</button>}
+                        {awaitingPayment(inv) && <span className="px-3 py-1.5 rounded-lg text-[13px] font-bold bg-gray-100 text-gray-500 whitespace-nowrap" title="董事匯款後按付款完成">等董事付款</span>}
                         <button onClick={() => voidInvoice(inv)} disabled={busyId === inv.id} className="flex items-center gap-1 bg-white border border-red-200 text-red-600 px-3 py-1.5 rounded-lg text-[13px] font-bold hover:bg-red-50 disabled:opacity-40 whitespace-nowrap">
                           <Ban size={12} /> 作廢
                         </button>
