@@ -58,6 +58,8 @@ export const NOTIFY_KINDS: NotifyKindDef[] = [
   { id: 'flow_digest', target: 'owner', label: '每日製作進度整理', description: '每天早上整理昨天的進度：哪些片送客戶審了、哪些已上傳雲端可排程（跟「即時通知」二選一）', audience: 'internal', recipientLabel: '管理者', whenLabel: '每天 09:30', defaultMode: 'personalSwitch', priority: 3 },
   { id: 'flow_event', target: 'owner', label: '製作進度即時通知', description: '跟「每日製作進度整理」同一類，但不等隔天，每有一支片送審或上傳就馬上推一則（兩個二選一）', audience: 'internal', recipientLabel: '管理者', whenLabel: '新片送審／上傳雲端時', defaultMode: 'personalSwitch', priority: 3 },
   { id: 'shoot_sync_alert', target: 'owner', label: 'TimeTree 同步失敗', description: '拍攝行事曆從 TimeTree 同步進系統時出錯，要人去看', audience: 'internal', recipientLabel: '管理者', whenLabel: '同步出錯時', defaultMode: 'personalSwitch', priority: 2 },
+  // ── 給董事（2026-12-15）：預設測試，董事綁好 LINE、看過樣子再切正式 ──
+  { id: 'payable_waiting', target: 'staff', label: '剪輯費等董事付款', description: '主管審完剪輯師的請款單，通知董事付款；一直沒按付款完成會再提醒。不管幾張單都合併成一則', audience: 'internal', recipientLabel: '董事（要先綁 LINE）', whenLabel: '主管按「請款單送審」時；之後每 3 個上班日 09:30 還沒付款才提醒', defaultMode: 'test', priority: 1 },
   // ── 業主審文案（2026-11-16）──
   { id: 'caption_review', target: 'clientGroup', label: '業主審文案', description: '小編寫好文案按「送業主審文案」，客戶群組收到卡片：文案全文＋「文案 OK／要修改」按鈕，也能開網頁看整月排程', audience: 'client', recipientLabel: '廠商卡有勾「開放業主審文案」的 IP 客戶群組（沒勾的只發管理者）', whenLabel: '小編按「送業主審文案」時', defaultMode: 'test', priority: 1, perVendor: true },
   { id: 'caption_feedback', target: 'staff', label: '業主對文案有意見', description: '業主按了「文案 OK」、留言要修改、或在文案頁改了字，都通知送審的那位小編（不用一直刷）', audience: 'internal', recipientLabel: '送審的小編', whenLabel: '業主按 OK／要修改／改字時', defaultMode: 'live', priority: 2 },

@@ -18,9 +18,9 @@ export type StatementStatus = 'unsubmitted' | 'submitted' | 'approved' | 'releas
 export const STATEMENT_STATUS_LABEL: Record<StatementStatus, string> = {
   unsubmitted: '未送單',
   submitted: '待主管審核',
-  approved: '待董事放行',
-  released: '已放行，待付款',
-  payment_processing: '付款中',
+  approved: '待董事付款',
+  released: '待董事付款',
+  payment_processing: '待董事付款',
   paid: '已付款',
 };
 

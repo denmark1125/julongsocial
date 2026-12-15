@@ -1,3 +1,4 @@
+import { awaitingPayment } from '../lib/payInvoice';
 import React, { useState, useEffect } from 'react';
 import UploadPanel from './UploadPanel';
 import { 
@@ -67,7 +68,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, userPr
     || (!!(import.meta as any).env?.DEV && new URLSearchParams(window.location.search).get('preview') === 'chairman');
 
   // 共用即時資料層：整個 session 只訂閱一次，切分頁不再重讀
-  // 會長的提醒（2026-11）：主管送審了要放行／剪輯師送了主管還沒送審。只讀這兩種狀態的單，量很小
+  // 會長的提醒（2026-11）：主管審核了要付款／剪輯師送了主管還沒送審。只讀這兩種狀態的單，量很小
   const [chairInvoices, setChairInvoices] = useState<EditorInvoice[]>([]);
   useEffect(() => {
     if (!isChairman) return;
@@ -77,13 +78,11 @@ export default function Layout({ children, activeTab, setActiveTab, user, userPr
       () => setChairInvoices([]),
     );
   }, [isChairman]);
-  // 董事要處理的：等放行（approved）＋已放行等付款完成（released／舊流程的 payment_processing）
-  const toRelease = chairInvoices.filter(i => i.status === 'approved');
-  const toPay = chairInvoices.filter(i => i.status === 'released' || i.status === 'payment_processing');
-  const chairTodo = [...toRelease, ...toPay];
+  // 董事要處理的：主管已審核、還沒付款
+  const chairTodo = chairInvoices.filter(awaitingPayment);
   const stuckAtManager = chairInvoices.filter(i => i.status === 'submitted');
   const sumOf = (l: EditorInvoice[]) => l.reduce((n, i) => n + i.totalAmount, 0);
-  // 董事登入時有單等放行就跳視窗（使用者 11-03）。按「稍後」這次登入期間不再跳；sessionStorage 可能被擋，擋了就只在記憶體記
+  // 董事登入時有單等付款就跳視窗（使用者 11-03）。按「稍後」這次登入期間不再跳；sessionStorage 可能被擋，擋了就只在記憶體記
   const [releasePopupDismissed, setReleasePopupDismissed] = useState(() => {
     try { return sessionStorage.getItem('releasePopupDismissed') === '1'; } catch { return false; }
   });
@@ -579,7 +578,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, userPr
             >
               <span className={cn('text-[15px] md:text-base font-bold', chairTodo.length > 0 ? 'text-orange-800' : 'text-amber-800')}>
                 {chairTodo.length > 0
-                  ? [toRelease.length && `主管已送審 ${toRelease.length} 張（$${sumOf(toRelease).toLocaleString()}）等您放行`, toPay.length && `已放行 ${toPay.length} 張（$${sumOf(toPay).toLocaleString()}）待付款完成`].filter(Boolean).join('・')
+                  ? `主管已審核 ${chairTodo.length} 張（$${sumOf(chairTodo).toLocaleString()}），等您付款`
                   : `剪輯師已送出 ${stuckAtManager.length} 張請款，主管還沒送審，請提醒主管`}
               </span>
               <span className="text-[14px] font-bold text-[#5A5A40] whitespace-nowrap">查看 →</span>
@@ -594,17 +593,16 @@ export default function Layout({ children, activeTab, setActiveTab, user, userPr
               <div className="mx-auto w-14 h-14 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center">
                 <Receipt size={26} />
               </div>
-              <p className="mt-4 text-[19px] font-bold">{toRelease.length > 0 ? `有 ${toRelease.length} 張請款等您放行` : `有 ${toPay.length} 張已放行，待付款完成`}</p>
+              <p className="mt-4 text-[19px] font-bold">有 {chairTodo.length} 張請款等您付款</p>
               <p className="mt-1 text-[15px] text-gray-500">
                 {Array.from(new Set(chairTodo.map(i => i.editorName))).join('、')}・合計
-                <span className="font-bold text-[#1a1a1a] tabular-nums"> ${sumOf(toRelease.length > 0 ? toRelease : toPay).toLocaleString()}</span>
-                {toRelease.length > 0 && toPay.length > 0 && <span className="block mt-1">另有 {toPay.length} 張已放行待付款完成</span>}
+                <span className="font-bold text-[#1a1a1a] tabular-nums"> ${sumOf(chairTodo).toLocaleString()}</span>
               </p>
               <button
                 onClick={() => { dismissReleasePopup(); setActiveTab('chairmanBilling'); }}
                 className="mt-5 w-full py-3.5 rounded-xl bg-[#5A5A40] text-white text-[16px] font-bold"
               >
-                {toRelease.length > 0 ? '前往放行' : '前往付款完成'}
+                前往查看
               </button>
               <button onClick={dismissReleasePopup} className="mt-2 w-full py-2.5 text-[15px] text-gray-500 font-bold">稍後再說</button>
             </div>

@@ -41,14 +41,14 @@ function StatusBadge({ status }: { status: EditorInvoice['status'] }) {
   if (status === 'approved') {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[13px] font-bold border border-blue-200">
-        <ShieldCheck size={10} /> 主管已審核，待放行
+        <ShieldCheck size={10} /> 主管已審核，等待付款
       </span>
     );
   }
   if (status === 'released') {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 text-[13px] font-bold border border-teal-200">
-        <ShieldCheck size={10} /> 款項已放行，準備付款
+        <ShieldCheck size={10} /> 主管已審核，等待付款
       </span>
     );
   }
@@ -282,7 +282,7 @@ export default function EditorInvoicePage({ userProfile }: { userProfile: UserPr
   return (
     // readability-surface：手機點擊區 44px、桌面 24px、輸入框 16px（避免 iOS 自動放大整頁）。
     <div className="readability-surface space-y-4">
-      {/* 付款通知（2026-11）：董事按付款完成／放行後，剪輯師這頁最上面要一眼看到金額 */}
+      {/* 付款通知（2026-11）：董事按付款完成後，剪輯師這頁最上面要一眼看到金額 */}
       {(() => {
         const recentPaid = invoices.filter(i => i.status === 'paid' && i.paidAt && Date.now() - parseISO(i.paidAt).getTime() < 30 * 864e5)
           .sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || ''));
@@ -303,7 +303,7 @@ export default function EditorInvoicePage({ userProfile }: { userProfile: UserPr
               <div key={i.id} className="rounded-2xl border-2 border-teal-200 bg-gradient-to-r from-teal-50 to-white px-5 py-4 flex items-center gap-4">
                 <span className="w-11 h-11 rounded-full bg-teal-600 text-white flex items-center justify-center shrink-0"><Wallet size={20} /></span>
                 <div className="min-w-0">
-                  <p className="text-[13px] font-bold text-teal-700">帳務已放行，準備匯款</p>
+                  <p className="text-[13px] font-bold text-teal-700">主管已審核，等待付款</p>
                   <p className="text-[17px] font-bold text-[#1a1a1a]">{monthLabel(i.billingMonth)}剪輯費 <span className="tabular-nums text-teal-700">${i.totalAmount.toLocaleString()}</span>・{i.itemCount} 支</p>
                 </div>
               </div>
