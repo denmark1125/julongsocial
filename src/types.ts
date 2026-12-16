@@ -1001,6 +1001,8 @@ export interface ShootBooking {
   expectedCount?: number; // 預計拍幾支
   /** 業主確認拍攝時間（2026-12-08，只由伺服器寫）。見 src/lib/shootConfirm.ts */
   clientConfirm?: import('./lib/shootConfirm').ShootConfirmState;
+  /** 新預約 PM 核對＋通知客戶（2026-12-16，只由伺服器寫）。見 src/lib/shootBooking.ts */
+  bookingCheck?: import('./lib/shootBooking').BookingCheckState;
   /** 藏鏡人出發前確認（2026-12-15，只由伺服器寫）。見 src/lib/shootStaffCheck.ts */
   staffConfirm?: import('./lib/shootStaffCheck').ShootStaffState;
   /** 收工回報（只由伺服器寫）。見 src/lib/shootWrap.ts；支數寫在 deliveredCount */

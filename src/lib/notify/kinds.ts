@@ -69,7 +69,8 @@ export const NOTIFY_KINDS: NotifyKindDef[] = [
   // ── 規劃中（之後幾個階段做）──
   { id: 'air_notice', target: 'clientGroup', label: '上片通知', description: '片子確認上線後，通知客戶「影片已於幾點準時發布」', audience: 'client', recipientLabel: '該 IP 的客戶群組', whenLabel: '發布後確認上線＋緩衝 10 分鐘', defaultMode: 'test', priority: 1, planned: true },
   { id: 'review_chase', target: 'staff', label: '內部催片', description: '上片前 48、24 小時片子還沒過業主審（還沒有片／還在剪／客戶要改／客戶還沒審），提醒藏鏡人和 PM 去催', audience: 'internal', recipientLabel: '該 IP 的藏鏡人＋PM（廠商管理勾選的）', whenLabel: '平日 09:30、週末 13:00（上片前 48、24 小時內還沒審完的）', defaultMode: 'test', priority: 2 },
-  { id: 'shoot_booking', target: 'clientGroup', label: '拍攝預約通知', description: 'TimeTree 有新的拍攝預約，同事確認沒登錯後通知客戶', audience: 'client', recipientLabel: '該 IP 的客戶群組', whenLabel: '同事按「確認發送」後', defaultMode: 'test', priority: 1, planned: true },
+  { id: 'shoot_booking_check', target: 'staff', label: '新拍攝預約請 PM 核對', description: 'TimeTree 有新的拍攝、或改了時間，先請 PM 核對有沒有登記錯。PM 沒按就不會通知客戶，所以要跟「拍攝預約通知」一起切正式', audience: 'internal', recipientLabel: '該 IP 的 PM（沒設定 PM 的改發藏鏡人）', whenLabel: 'TimeTree 約好後約 5 分鐘（晚上 9 點後改隔天早上 8 點）', defaultMode: 'test', priority: 1 },
+  { id: 'shoot_booking', target: 'clientGroup', label: '拍攝預約通知', description: 'PM 核對時間沒錯之後，告知客戶已安排的拍攝時間；之後改時間會再發一則異動。只告知，客戶不用按', audience: 'client', recipientLabel: '該 IP 的客戶群組', whenLabel: 'PM 按「時間正確，通知客戶」後馬上發（拍攝前一天中午以後才約的不發，由「拍攝時間確認」通知）', defaultMode: 'test', priority: 1 },
   { id: 'shoot_reminder', target: 'clientGroup', label: '拍攝時間確認', description: '藏鏡人確認會準時到之後，拍攝前一天發卡片通知拍攝時間，請業主按「確認」。只發一次，沒按也不會再發。只通知、不提供改時間（12-08）', audience: 'client', recipientLabel: '該 IP 的客戶群組', whenLabel: '拍攝前一天 12:00（臨時約的，藏鏡人確認後下一個整點）', defaultMode: 'test', priority: 1 },
   { id: 'monthly_billing', target: 'clientGroup', label: '每月帳款通知', description: '每月通知客戶本月帳款（等合約流程做好）', audience: 'client', recipientLabel: '該 IP 的客戶群組', whenLabel: '每月固定日（合約流程完成後）', defaultMode: 'off', priority: 2, planned: true },
 ];
