@@ -6,6 +6,7 @@ import {
   addDoc, 
   updateDoc, 
   deleteDoc,
+  runTransaction,
   doc, 
   where,
   orderBy,
@@ -13,10 +14,11 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Vendor, BillingContract, BillingRecord, BillingService } from '../types';
-import { useLiveCollection } from '../lib/liveData';
+import { useLiveCollection, isLiveCollectionLoaded } from '../lib/liveData';
+import { missingBills } from '../lib/billingRecords';
 import { visibleVendors } from '../lib/vendorStatus';
 import EditorPayables from './EditorPayables';
-import { format, parseISO, startOfMonth, endOfMonth, addMonths, subMonths, isSameMonth, isWithinInterval, startOfDay, endOfDay } from 'date-fns';
+import { format, parseISO, addMonths, subMonths } from 'date-fns';
 import { 
   Plus, 
   Search, 
@@ -230,46 +232,28 @@ export default function BillingManagement() {
   };
 
   const generateMonthlyRecords = async (silent = false) => {
+    // 帳單清單還沒載完時看起來像「都沒建過」，這時候建就會重複
+    if (!isLiveCollectionLoaded('billingRecords') || !isLiveCollectionLoaded('billingContracts')) {
+      if (!silent) toast.error('帳單還在載入，請稍後再按一次');
+      return;
+    }
     if (isGenerating) return;
     setIsGenerating(true);
-    
+
     try {
-      const monthStr = format(currentMonth, 'yyyy-MM');
-      const existingRecords = records.filter(r => r.billingMonth === monthStr);
-      const activeContracts = contracts.filter(c => c.status === 'active');
-      
+      const month = format(currentMonth, 'yyyy-MM');
       let createdCount = 0;
-      for (const contract of activeContracts) {
-        // Check if current month is within contract duration
-        const contractStart = parseISO(contract.startDate);
-        const contractEnd = contract.endDate ? parseISO(contract.endDate) : null;
-        const monthStart = startOfMonth(currentMonth);
-        const monthEnd = endOfMonth(currentMonth);
-
-        const isWithinContract = isWithinInterval(monthStart, { 
-          start: startOfDay(contractStart), 
-          end: contractEnd ? endOfDay(contractEnd) : endOfDay(addMonths(new Date(), 999)) 
-        }) || isSameMonth(contractStart, currentMonth);
-
-        if (!isWithinContract) continue;
-
-        const alreadyExists = existingRecords.some(r => r.contractId === contract.id);
-        if (!alreadyExists) {
-          const dueDate = format(new Date(currentMonth.getFullYear(), currentMonth.getMonth(), contract.billingDay), 'yyyy-MM-dd');
-          const recordData: Omit<BillingRecord, 'id'> = {
-            vendorId: contract.vendorId,
-            contractId: contract.id!,
-            billingMonth: monthStr,
-            dueDate,
-            amount: contract.totalAmount,
-            status: 'pending',
-            createdAt: new Date().toISOString()
-          };
-          await addDoc(collection(db, 'billingRecords'), recordData);
-          createdCount++;
-        }
+      for (const { id, ...data } of missingBills(contracts, records, month, new Date().toISOString())) {
+        const ref = doc(db, 'billingRecords', id);
+        // 用交易確認：別人剛好先建好（甚至已收款）時不會蓋掉
+        const created = await runTransaction(db, async tx => {
+          if ((await tx.get(ref)).exists()) return false;
+          tx.set(ref, data);
+          return true;
+        });
+        if (created) createdCount++;
       }
-      
+
       if (createdCount > 0 && !silent) {
         toast.success(`已生成 ${createdCount} 筆本月帳單`);
       } else if (!silent) {
