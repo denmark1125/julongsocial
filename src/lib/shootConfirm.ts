@@ -3,31 +3,26 @@
  *
  * 使用者定的規則：
  * - 拍攝前一天 12:00 發卡片到該 IP 的客戶群組，請業主按「OK」。
- * - 業主沒按 → 出發前再問一次（開拍前 3 小時；太早的話改成前一晚 20:00）。就這樣，不再追。
+ * - 只發一次：業主沒按也不再發（12-16 使用者：不要一直通知客戶）。
  * - 藏鏡人先確認會準時到，才會發給業主（12-15，見 shootStaffCheck.ts）。
  * - 卡片只有「確認」一顆按鈕，不提供改時間（12-08 使用者）。業主按確認 → 通知該 IP 的藏鏡人。
  *
  * 觸發：審片 Worker 每個整點叫 /api/cron/publish-audit?mode=refresh，ERP 順便跑這支（不另開排程、不多花錢）。
- * 所以時間精度是「整點」：12:00 那一輪發第一次，之後每個整點看第二次到了沒。
+ * 所以時間精度是「整點」。
  *
  * 記錄在 shootBookings.clientConfirm。TimeTree 改了日期或時間 → slot 對不上 → 視同新的一場，重新確認。
  */
 
 import { isShootUpcoming } from './shootSync.js';
 
-export const FIRST_SEND_TIME = '12:00'; // 前一天幾點發第一次
-export const SECOND_HOURS_BEFORE = 3; // 開拍前幾小時再問一次
+export const FIRST_SEND_TIME = '12:00'; // 前一天幾點發
 export const QUIET_START = '21:00'; // 這段時間不發到客戶群組
 export const QUIET_END = '08:00';
-export const EARLY_FALLBACK_TIME = '20:00'; // 第二次落在清晨 → 改前一晚這個時間
-export const ALL_DAY_SECOND_TIME = '08:00'; // 整天的行程（沒有開始時間）當天這個時間再問
-const MIN_GAP_MS = 2 * 3600_000; // 兩次之間至少隔 2 小時（臨時才約的不會連發兩張）
 const TOO_LATE_MS = 30 * 60_000; // 離開拍不到 30 分鐘就不發了
 
 export interface ShootConfirmState {
   slot: string;
   firstSentAt?: string;
-  secondSentAt?: string;
   confirmedAt?: string;
   confirmedByName?: string;
   /** 測試模式發的（只有管理者收到）：不能當成業主收過，切正式後要重新發 */
@@ -46,8 +41,6 @@ export interface ShootBookingLike {
   clientConfirm?: ShootConfirmState;
   staffConfirm?: import('./shootStaffCheck').ShootStaffState;
 }
-
-export type ReminderRound = 'first' | 'second';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
@@ -105,20 +98,11 @@ export function firstDueAt(b: ShootBookingLike): Date {
   return taipeiAt(shiftDay(b.scheduledDate, -1), FIRST_SEND_TIME);
 }
 
-/** 第二次：開拍前 3 小時；落在清晨（早於 08:00）就改前一晚 20:00；整天的當天 08:00 */
-export function secondDueAt(b: ShootBookingLike): Date {
-  if (!hasStartTime(b)) return taipeiAt(b.scheduledDate, ALL_DAY_SECOND_TIME);
-  const t = new Date(startAt(b).getTime() - SECOND_HOURS_BEFORE * 3600_000);
-  const { day, hhmm } = taipeiParts(t);
-  if (day < b.scheduledDate || hhmm < QUIET_END) return taipeiAt(shiftDay(b.scheduledDate, -1), EARLY_FALLBACK_TIME);
-  return t;
-}
-
 /** 照整點往後推，客戶會在什麼時候收到通知；開拍前都輪不到（例如半夜才確認隔天一早的拍攝）回 null */
 export function nextClientNotice(b: ShootBookingLike, now: Date): Date | null {
   const end = startAt(b).getTime();
   for (let t = (Math.floor(now.getTime() / 3600_000) + 1) * 3600_000; t < end; t += 3600_000) {
-    if (dueRound(b, new Date(t))) return new Date(t);
+    if (shouldNotifyClient(b, new Date(t))) return new Date(t);
   }
   return null;
 }
@@ -129,25 +113,20 @@ export function isQuietHour(now: Date): boolean {
 }
 
 /**
- * 現在這一場要發哪一次（不用發回 null）。
- * 已確認／已取消／已經開拍（或剩不到 30 分鐘）都不發。
+ * 現在要不要通知業主這一場。
+ * 發過／已確認／已取消／已經開拍（或剩不到 30 分鐘）都不發。
  */
-export function dueRound(b: ShootBookingLike, now: Date): ReminderRound | null {
+export function shouldNotifyClient(b: ShootBookingLike, now: Date): boolean {
   // 跟全站同一條規則：看日期不看「完成」。未來的場次可能被舊邏輯誤標完成（12-19 又生就是），不能因此漏發
-  if (!isShootUpcoming(b, taipeiParts(now).day)) return null;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.scheduledDate || ''))) return null;
-  if (startAt(b).getTime() - now.getTime() < TOO_LATE_MS) return null;
-  if (isQuietHour(now)) return null;
+  if (!isShootUpcoming(b, taipeiParts(now).day)) return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.scheduledDate || ''))) return false;
+  if (startAt(b).getTime() - now.getTime() < TOO_LATE_MS) return false;
+  if (isQuietHour(now)) return false;
   const s = stateFor(b);
-  if (s.confirmedAt) return null;
-  if (!s.firstSentAt) return now >= firstDueAt(b) ? 'first' : null;
-  if (s.secondSentAt) return null;
-  if (now < secondDueAt(b)) return null;
-  if (now.getTime() - Date.parse(s.firstSentAt) < MIN_GAP_MS) return null;
-  return 'second';
+  return !s.confirmedAt && !s.firstSentAt && now >= firstDueAt(b);
 }
 
-/** 要查哪幾天的預約（今天、明天；第一次最早是前一天 12:00） */
+/** 要查哪幾天的預約（今天、明天；最早是前一天 12:00） */
 export function daysToScan(now: Date): string[] {
   const { day } = taipeiParts(now);
   return [day, shiftDay(day, 1)];
@@ -190,7 +169,6 @@ const BRAND = '#5A5A40';
 export interface ShootCardInfo {
   booking: ShootBookingLike;
   vendorName: string;
-  round: ReminderRound;
   now: Date;
 }
 
@@ -206,19 +184,12 @@ function row(label: string, value: string) {
 /** 12-08 使用者：對客戶的用語一律正式，不要口語 */
 export function buildShootConfirmMessage(info: ShootCardInfo) {
   const b = info.booking;
-  const title = info.round === 'first'
-    ? `${info.vendorName}｜拍攝時間通知`
-    : `${info.vendorName}｜拍攝時間再次確認`;
+  const title = `${info.vendorName}｜拍攝時間通知`;
+  const day = { 今天: '今日', 明天: '明日' }[relativeDayLabel(b, info.now)] || '近期';
   const rows = [row('拍攝時間', shootWhenLabel(b) + (hasStartTime(b) ? '' : '（時間另行通知）'))];
   if (b.location) rows.push(row('拍攝地點', b.location));
   if (b.crew) rows.push(row('拍攝人員', b.crew));
   if (b.expectedCount) rows.push(row('預計拍攝', `${b.expectedCount} 支`));
-  // 第二次可能是當天（開拍前 3 小時）或前一晚 20:00（早上的拍攝），說法要分開
-  const hint = info.round === 'first'
-    ? '敬請確認上述拍攝時間，\n並點選下方「確認」，謝謝您的配合。'
-    : relativeDayLabel(b, info.now) === '今天'
-      ? '本公司團隊即將出發，\n敬請點選下方「確認」，謝謝您的配合。'
-      : '拍攝將於明日進行，\n敬請點選下方「確認」，以利行程安排。';
   const bubble = {
     type: 'bubble',
     size: 'mega',
@@ -229,8 +200,10 @@ export function buildShootConfirmMessage(info: ShootCardInfo) {
     body: {
       type: 'box', layout: 'vertical', paddingAll: '18px', paddingBottom: '8px',
       contents: [
+        { type: 'text', text: `您好，提醒您${day}的拍攝安排：`, size: 'sm', color: '#1F1F1A', wrap: true },
         ...rows,
-        { type: 'text', text: hint, size: 'xs', color: '#8A8A7A', wrap: true, margin: 'lg' },
+        // 兩行固定斷句，不讓 LINE 自己斷出孤字；只請對方告知，不提供改時間
+        { type: 'text', text: '時間無誤請點選「確認」，\n如需調整請於群組告知，謝謝您。', size: 'xs', color: '#8A8A7A', wrap: true, margin: 'lg' },
       ],
     },
     footer: {
@@ -278,7 +251,6 @@ export function confirmBadge(b: ShootBookingLike): { label: string; tone: 'green
   // 測試發的業主、藏鏡人都沒收過，標出來會誤導同事
   if (!s.test) {
     if (s.confirmedAt) return { label: '業主已確認', tone: 'green' };
-    if (s.secondSentAt) return { label: '問兩次未回', tone: 'amber' };
     if (s.firstSentAt) return { label: '等業主回覆', tone: 'gray' };
   }
   const staff = b.staffConfirm?.slot === slotOf(b) && !b.staffConfirm.test ? b.staffConfirm : null;

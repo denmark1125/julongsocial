@@ -32,7 +32,7 @@ import { payableMessage, shouldRemindPayable } from "./src/lib/notify/payableNot
 import { textToFlex, finalizeMessages, type FlexOptions } from "./src/lib/notify/flexCard.js";
 import { buildMoveConfirmMessage, buildMovedMessage, buildStaffCheckMessage, dueStaff, moveUpdate, parsePicked, parseStaffPostback, staffDaysToScan, staffStateFor } from "./src/lib/shootStaffCheck.js";
 import { buildNotShotMessage, buildWrapMessage, dropTestWrap, dueWrap, isCounted, parseWrapPostback, uploadedSince, wrapDaysToScan, wrapStateFor, type WrapBooking } from "./src/lib/shootWrap.js";
-import { buildShootConfirmMessage, dropTestState, nextClientNotice, shootWhenLabel, taipeiAt, dueRound, parseShootPostback, shootReplyText, slotCode, slotOf, staffShootText, stateFor, startAt, type ShootBookingLike } from "./src/lib/shootConfirm.js";
+import { buildShootConfirmMessage, dropTestState, nextClientNotice, shootWhenLabel, taipeiAt, shouldNotifyClient, parseShootPostback, shootReplyText, slotCode, slotOf, staffShootText, stateFor, startAt, type ShootBookingLike } from "./src/lib/shootConfirm.js";
 import { chaseMessage, chaseTimeFor, directAssetId, pickChases, type ChaseItem, type ChasePost } from "./src/lib/notify/reviewChase.js";
 import { taipeiDay, taipeiTime } from "./src/lib/publishAudit.js";
 import { listMetaPages } from "./src/lib/metaGraph.js";
@@ -3604,8 +3604,8 @@ async function runShootConfirm(now = new Date()): Promise<number> {
     const ask = staffMode === "off" ? null : dueStaff(dropTestState(raw, staffMode === "live"), now);
     // 客戶那張切正式後，測試時管理者按的「藏鏡人確認」不算數
     const c = dropTestState(raw, clientMode === "live");
-    const round = clientMode !== "off" && (staffMode === "off" || staffStateFor(c).confirmedAt) ? dueRound(c, now) : null;
-    if (!ask && !round) continue;
+    const toClient = clientMode !== "off" && Boolean(staffMode === "off" || staffStateFor(c).confirmedAt) && shouldNotifyClient(c, now);
+    if (!ask && !toClient) continue;
     const v = (await adminDb.collection("vendors").doc(String(raw.vendorId)).get()).data() || {};
 
     if (ask) {
@@ -3621,14 +3621,14 @@ async function runShootConfirm(now = new Date()): Promise<number> {
       if (r.sent) await d.ref.update({ staffConfirm: { ...staffStateFor(b), ...(r.mode === "test" ? { test: true } : {}), [ask === "ask" ? "askedAt" : "remindedAt"]: now.toISOString() } });
     }
 
-    if (round && v.clientLineGroupId) {
+    if (toClient && v.clientLineGroupId) {
       const r = await notify("shoot_reminder", [{ type: "group", id: String(v.clientLineGroupId), label: `客戶群組（${v.name || ""}）` }],
-        [buildShootConfirmMessage({ booking: c, vendorName: v.name || "", round, now })],
-        `${v.name || ""} ${slotOf(c)} 拍攝${round === "first" ? "確認" : "再確認"}`);
+        [buildShootConfirmMessage({ booking: c, vendorName: v.name || "", now })],
+        `${v.name || ""} ${slotOf(c)} 拍攝確認`);
       sent += r.sent;
       // 整個 clientConfirm 換掉（不用 merge）：時間改過的話，舊那場的紀錄要一起清掉
       // 沒送出去就不記，下個整點再試
-      if (r.sent) await d.ref.update({ clientConfirm: { ...stateFor(c), ...(r.mode === "test" ? { test: true } : {}), [round === "first" ? "firstSentAt" : "secondSentAt"]: now.toISOString() } });
+      if (r.sent) await d.ref.update({ clientConfirm: { ...stateFor(c), ...(r.mode === "test" ? { test: true } : {}), firstSentAt: now.toISOString() } });
     }
   }
   return sent;
