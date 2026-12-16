@@ -37,6 +37,25 @@ export default function UserManagement({ currentUserRole, mode = 'users', onOpen
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [editors, setEditors] = useState<Editor[]>([]);
   const [lineConnections, setLineConnections] = useState<LineConnection[]>([]);
+  const [testingId, setTestingId] = useState<string | null>(null);
+
+  // 綁好後發一則測試給本人，確認真的收得到
+  const sendPersonTest = async (connectionId: string, name: string) => {
+    setTestingId(connectionId);
+    try {
+      const idToken = await firebaseAuth.currentUser?.getIdToken();
+      const res = await fetch('/api/admin/test-person-notify', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken, connectionId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || `伺服器回 ${res.status}`);
+      toast.success(`已發測試訊息給 ${name}`);
+    } catch (err: any) {
+      toast.error(err.message || '發送失敗');
+    } finally {
+      setTestingId(null);
+    }
+  };
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [newUser, setNewUser] = useState({
     username: '',
@@ -215,7 +234,7 @@ export default function UserManagement({ currentUserRole, mode = 'users', onOpen
     setIsResetting(true);
     try {
       const auth = getAuth();
-      const idToken = await auth.currentUser?.getIdToken();
+      const idToken = await firebaseAuth.currentUser?.getIdToken();
       
       if (!idToken) {
         toast.error('認證失敗，請重新登入');
@@ -629,13 +648,22 @@ export default function UserManagement({ currentUserRole, mode = 'users', onOpen
                         </td>
                         <td className="p-4">
                           {linkedUser ? (
-                            <button 
-                              onClick={() => handleUnbindLineUser(connection.id!, linkedUser.uid)}
-                              className="flex items-center space-x-1 text-red-500 hover:text-red-700 text-xs font-bold transition-colors"
-                            >
-                              <Unlink size={14} />
-                              <span>解除綁定</span>
-                            </button>
+                            <div className="flex items-center space-x-4">
+                              <button
+                                onClick={() => sendPersonTest(connection.id!, displayName)}
+                                disabled={testingId !== null}
+                                className="text-[#5A5A40] hover:underline text-xs font-bold whitespace-nowrap disabled:opacity-40"
+                              >
+                                {testingId === connection.id ? '發送中…' : '發測試'}
+                              </button>
+                              <button 
+                                onClick={() => handleUnbindLineUser(connection.id!, linkedUser.uid)}
+                                className="flex items-center space-x-1 text-red-500 hover:text-red-700 text-xs font-bold transition-colors whitespace-nowrap"
+                              >
+                                <Unlink size={14} />
+                                <span>解除綁定</span>
+                              </button>
+                            </div>
                           ) : (
                             <div className="flex items-center space-x-2">
                               <select 

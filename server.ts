@@ -3510,6 +3510,25 @@ app.post("/api/admin/test-review-notify", async (req, res) => {
   }
 });
 
+// 同事個人通知：綁好之後發一則【測試】給本人（2026-12-16）。只能發給已綁定系統帳號的人，文字固定，不能自訂。
+app.post("/api/admin/test-person-notify", async (req, res) => {
+  try {
+    const me = await requireUser(req);
+    if (me.role !== 'engineer' && me.role !== 'manager') return res.status(403).json({ error: "只有主管可以用" });
+    const id = String(req.body?.connectionId || '');
+    const conn: any = id && !id.includes('/') ? (await adminDb.collection("line_connections").doc(id).get()).data() : null;
+    const user: any = conn?.UserId ? (await adminDb.collection("users").doc(String(conn.UserId)).get()).data() : null;
+    // 兩邊都要對得起來：正式通知是從 users.lineUserId 找人，只看一邊會測過了卻收不到
+    if (!conn?.lineUserId || !user || user.lineUserId !== id) return res.status(400).json({ error: "這個 LINE 還沒綁好系統帳號" });
+    await sendLinePushMessages(conn.lineUserId, finalizeMessages([textToFlex(`✅ LINE 綁定成功\n${conn.lineDisplayName || ''}，你已經綁定聚浪系統。\n之後需要你處理的事，會從這裡通知。`, { footnote: "這是測試訊息，不用回覆" })]));
+    res.json({ ok: true });
+  } catch (e: any) {
+    if (e?.httpStatus) return sendAuthError(res, e);
+    console.error("test-person-notify failed", e);
+    res.status(500).json({ error: e?.message || "失敗" });
+  }
+});
+
 // LINE 串接管理頁的「帳號狀態」（2026-10-30）：現在連的是哪個官方帳號、Webhook 有沒有指到這裡、本月用了幾則。
 // 金鑰只在伺服器，前端只拿結果。只有主管／工程師。
 app.post("/api/admin/line-status", async (req, res) => {
