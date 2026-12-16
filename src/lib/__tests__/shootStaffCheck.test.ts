@@ -79,6 +79,10 @@ describe('LINE 改時間', () => {
     expect(back.timeOverride).toBeNull();
     expect((sync(back, '2026-12-18T09:00') as any).data).toMatchObject({ scheduledDate: '2026-12-18', startTime: '09:00' });
   });
+  it('藏鏡人卡片提醒到 TimeTree 確認預約時間', () => {
+    const m = buildStaffCheckMessage({ booking: bk() as any, vendorName: 'X', kind: 'ask', hasClientGroup: true, now: at('2026-12-15T10:00') });
+    expect(JSON.stringify(m)).toContain('請至 TimeTree');
+  });
   it('連改兩次，記的仍是 TimeTree 那個舊時間', () => {
     const twice = moveUpdate(moved, { date: '2026-12-18', time: '10:00' }, 'A', at('2026-12-15T12:00'));
     expect(twice.timeOverride).toEqual({ from: '2026-12-16 14:00' });

@@ -133,6 +133,8 @@ export function buildStaffCheckMessage(opts: { booking: Booking; vendorName: str
   if (b.note) rows.push(line('備註', b.note));
   if (b.location) rows.push(line('拍攝地點', b.location));
   if (b.crew) rows.push(line('拍攝人員', b.crew));
+  // 時間是同事自己在 TimeTree 登記的，登記錯通知就會錯（12-16 使用者）。兩行固定斷句避免孤字
+  const timeHint = { type: 'text', text: '若時間有問題，請至 TimeTree\n確認預約時間是否正確。', size: 'xs', color: GRAY, wrap: true, margin: 'sm' };
   const hint = !hasClientGroup ? '這個客戶還沒綁 LINE 群組，系統無法代為通知，需自行告知客戶。'
     : kind === 'ask' ? '確認後，系統才會把拍攝時間發給客戶。'
       : '目前尚未確認，客戶還不會收到拍攝通知。';
@@ -148,6 +150,7 @@ export function buildStaffCheckMessage(opts: { booking: Booking; vendorName: str
       body: {
         type: 'box', layout: 'vertical', paddingAll: '18px', paddingBottom: '8px', contents: [
           ...rows,
+          timeHint,
           { type: 'separator', margin: 'lg' },
           { type: 'text', text: '出發前準備', size: 'sm', weight: 'bold', color: DARK, margin: 'lg' },
           ...SHOOT_CHECKLIST.map(g => line(g.group, g.items.map(i => `□ ${i}`).join('　'))),
