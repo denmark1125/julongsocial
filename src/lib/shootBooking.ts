@@ -19,22 +19,34 @@ export interface BookingCheckState {
   confirmedAt?: string;
   confirmedByName?: string;
   clientSentAt?: string;
-  /** 客戶收過舊時間，這次是異動 */
-  changed?: boolean;
+  /** 客戶真的收到過的是哪個時間（正式發出才記） */
+  clientSlot?: string;
   /** PM 那張是測試模式發的 */
   test?: boolean;
   /** 客戶那張是測試模式發的（客戶沒收到） */
   clientTest?: boolean;
 }
 
-export type BookingLike = ShootBookingLike & { title?: string; note?: string; createdAt?: string; timetreeUuid?: string; bookingCheck?: BookingCheckState };
+export type BookingLike = ShootBookingLike & { title?: string; note?: string; createdAt?: string; timetreeUuid?: string; timeOverride?: { from: string } | null; bookingCheck?: BookingCheckState };
 
-/** 這一場目前的狀態；時間改過就從頭來，只留「客戶收過舊時間」 */
+/** 這一場目前的狀態；時間改過就從頭來，只留「客戶收過哪個時間」 */
 export function bookingStateFor(b: BookingLike): BookingCheckState {
   const s = b.bookingCheck;
   if (!s) return { slot: slotOf(b) };
   if (s.slot === slotOf(b)) return s;
-  return { slot: slotOf(b), ...(s.changed || (s.clientSentAt && !s.clientTest) ? { changed: true } : {}) };
+  return { slot: slotOf(b), ...(s.clientSlot ? { clientSlot: s.clientSlot } : {}) };
+}
+
+/**
+ * 客戶手上的是別的時間 → 這次要寫「異動」。預約通知、前一天通知都算收過。
+ * 改了又改回客戶已經知道的時間＝沒有異動。
+ */
+export function clientHasOtherTime(b: BookingLike): boolean {
+  const slot = slotOf(b);
+  const c = b.clientConfirm;
+  const day = c?.firstSentAt && !c.test ? c.slot : undefined;
+  const known = [b.bookingCheck?.clientSlot, day].filter(Boolean);
+  return known.length > 0 && !known.includes(slot);
 }
 
 /** PM 那張切正式後，測試時的紀錄不算 */
@@ -49,7 +61,8 @@ const open = (b: BookingLike, now: Date) => isShootUpcoming(b, today(now)) && no
 export function shouldAskPm(b: BookingLike, now: Date): boolean {
   if (!b.timetreeUuid || !open(b, now) || isQuietHour(now)) return false;
   if (!b.bookingCheck && !(String(b.createdAt || '') >= BOOKING_LAUNCH)) return false;
-  return !bookingStateFor(b).askedAt;
+  const s = bookingStateFor(b);
+  return !s.askedAt && s.clientSlot !== s.slot; // 改回客戶已經知道的時間就不用再問
 }
 
 /** PM 按過了、客戶還沒收到（晚上按的、或上次沒發成功） */
@@ -101,9 +114,9 @@ function card(title: string, when: string, body: any[], button?: any) {
 
 export function buildPmCheckMessage(b: BookingLike, vendorName: string, hasClientGroup: boolean) {
   const when = shootWhenLabel(b);
-  const changed = bookingStateFor(b).changed;
+  const changed = clientHasOtherTime(b);
   return card(`${vendorName}｜${changed ? '拍攝時間有異動' : '新的拍攝預約'}`, when, [
-    say('請核對 TimeTree 登記的時間：'),
+    say(b.timeOverride ? '藏鏡人在 LINE 改了時間，請核對：' : '請核對 TimeTree 登記的時間：'),
     row('拍攝時間', when),
     ...(b.title ? [row('行程名稱', b.title)] : []),
     small(`${hasClientGroup ? '按下後，系統才會通知客戶。' : '這個客戶還沒綁 LINE 群組，\n需自行告知客戶。'}\n時間有誤請至 TimeTree 修改，\n改好會重新發一張給你核對。`),
@@ -112,9 +125,8 @@ export function buildPmCheckMessage(b: BookingLike, vendorName: string, hasClien
 }
 
 /** 給客戶：只告知，不用按（前一天那則才請客戶確認） */
-export function buildBookingNotice(b: BookingLike, vendorName: string) {
+export function buildBookingNotice(b: BookingLike, vendorName: string, changed: boolean) {
   const when = shootWhenLabel(b);
-  const changed = bookingStateFor(b).changed;
   return card(`${vendorName}｜${changed ? '拍攝時間異動' : '拍攝預約通知'}`, when, [
     say(changed ? '您好，拍攝時間更新如下：' : '您好，本次拍攝時間如下：'),
     row('拍攝時間', when),

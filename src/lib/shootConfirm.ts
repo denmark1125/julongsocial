@@ -170,6 +170,8 @@ export interface ShootCardInfo {
   booking: ShootBookingLike;
   vendorName: string;
   now: Date;
+  /** 客戶收過別的時間 → 標題寫異動，不然會以為是重複通知 */
+  changed?: boolean;
 }
 
 function row(label: string, value: string) {
@@ -184,7 +186,7 @@ function row(label: string, value: string) {
 /** 12-08 使用者：對客戶的用語一律正式，不要口語 */
 export function buildShootConfirmMessage(info: ShootCardInfo) {
   const b = info.booking;
-  const title = `${info.vendorName}｜拍攝時間通知`;
+  const title = `${info.vendorName}｜${info.changed ? '拍攝時間異動' : '拍攝時間通知'}`;
   const day = { 今天: '今日', 明天: '明日' }[relativeDayLabel(b, info.now)] || '近期';
   const rows = [row('拍攝時間', shootWhenLabel(b) + (hasStartTime(b) ? '' : '（時間另行通知）'))];
   if (b.location) rows.push(row('拍攝地點', b.location));
@@ -200,7 +202,7 @@ export function buildShootConfirmMessage(info: ShootCardInfo) {
     body: {
       type: 'box', layout: 'vertical', paddingAll: '18px', paddingBottom: '8px',
       contents: [
-        { type: 'text', text: `您好，提醒您${day}的拍攝安排：`, size: 'sm', color: '#1F1F1A', wrap: true },
+        { type: 'text', text: info.changed ? '您好，拍攝時間更新如下：' : `您好，提醒您${day}的拍攝安排：`, size: 'sm', color: '#1F1F1A', wrap: true },
         ...rows,
         // 兩行固定斷句，不讓 LINE 自己斷出孤字；只請對方告知，不提供改時間
         { type: 'text', text: '時間無誤請點選「確認」，\n如需調整請於群組告知，謝謝您。', size: 'xs', color: '#8A8A7A', wrap: true, margin: 'lg' },

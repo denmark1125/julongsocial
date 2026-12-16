@@ -49,6 +49,9 @@ export function toTaipeiDateTime(startAt: number, allDay: boolean): { date: stri
   return allDay ? { date } : { date, time: d.toISOString().slice(11, 16) };
 }
 
+/** 換了客戶＝對新客戶是全新的一場：PM 核對、藏鏡人確認、客戶通知全部重來，不然正確的客戶會完全沒收到 */
+const VENDOR_CHANGED = { bookingCheck: { slot: '' }, staffConfirm: null, clientConfirm: null } as unknown as Partial<ShootBooking>;
+
 const fmt = (date: string, time?: string) => `${date.slice(5).replace('-', '/')}${time ? ' ' + time : ''}`;
 
 /**
@@ -90,7 +93,7 @@ export function planShootSync(
       const incoming = `${date} ${time || '整天'}`;
       if (incoming === linked.timeOverride.from) {
         if ((linked.title || '') === title && linked.vendorId === vendorId) return { op: 'none', reason: '時間已在 LINE 改過' };
-        return { op: 'update', id: linked.id!, data: { vendorId, title, changeLog: log(linked, `標題改成「${title}」`) } };
+        return { op: 'update', id: linked.id!, data: { vendorId, title, ...(linked.vendorId !== vendorId ? VENDOR_CHANGED : {}), changeLog: log(linked, `標題改成「${title}」`) } };
       }
     }
     const same = linked.scheduledDate === date && (linked.startTime || '') === (time || '')
@@ -107,7 +110,8 @@ export function planShootSync(
     if (linked.vendorId !== vendorId) notes.push('改了 IP');
     if ((linked.title || '') !== title) notes.push(`標題改成「${title}」`);
     const data: Partial<ShootBooking> = { scheduledDate: date, vendorId, title, changeLog: log(linked, notes.join('、')) };
-    if (time) data.startTime = time;
+    if (linked.vendorId !== vendorId) Object.assign(data, VENDOR_CHANGED);
+    if ((linked.startTime || '') !== (time || '')) data.startTime = time || ''; // 改成整天要清掉舊時間
     if (mismarked) data.status = 'booked';
     if (linked.timeOverride) data.timeOverride = null;
     // 人員／備註是從舊標題帶出來、沒被人手改過，才跟著新標題更新

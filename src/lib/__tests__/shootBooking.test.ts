@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { bookingPostback, bookingStateFor, buildBookingNotice, buildPmCheckMessage, nextBookingSend, parseBookingPostback, shouldAskPm, shouldSendBooking, type BookingLike } from '../shootBooking';
+import { bookingPostback, clientHasOtherTime, buildBookingNotice, buildPmCheckMessage, nextBookingSend, parseBookingPostback, shouldAskPm, shouldSendBooking, type BookingLike } from '../shootBooking';
+import { shouldNotifyClient } from '../shootConfirm';
+import { dueStaff } from '../shootStaffCheck';
+import { planShootSync } from '../shootSync';
 
 const at = (s: string) => new Date(`${s}:00+08:00`);
 const bk = (o: Partial<BookingLike> = {}): BookingLike => ({ id: 'b1', vendorId: 'v', scheduledDate: '2026-12-25', startTime: '14:00', status: 'booked', title: '大發拍攝', timetreeUuid: 'u', createdAt: '2026-12-17T03:00:00.000Z', ...o });
@@ -20,10 +23,30 @@ describe('新預約請 PM 核對', () => {
   it('改時間重新核對；客戶收過舊時間才寫異動', () => {
     const moved = (c: any) => bk({ startTime: '16:00', bookingCheck: c });
     expect(shouldAskPm(moved(st({ confirmedAt: 'y', clientSentAt: 'z' })), at('2026-12-18T11:00'))).toBe(true);
-    expect(bookingStateFor(moved(st({ clientSentAt: 'z' }))).changed).toBe(true);
-    expect(bookingStateFor(moved(st({ clientSentAt: 'z', clientTest: true }))).changed).toBeUndefined();
-    expect(JSON.stringify(buildBookingNotice(moved(st({ clientSentAt: 'z' })), 'X'))).toContain('更新如下');
-    expect(JSON.stringify(buildBookingNotice(bk(), 'X'))).toContain('本次拍攝時間如下');
+    const A = '2026-12-25 14:00';
+    expect(clientHasOtherTime(moved(st({ clientSentAt: 'z', clientSlot: A })))).toBe(true);
+    expect(clientHasOtherTime(moved(st({ clientSentAt: 'z', clientTest: true })))).toBe(false);
+    expect(clientHasOtherTime(bk({ startTime: '16:00', clientConfirm: { slot: A, firstSentAt: 'z' } }))).toBe(true);
+    expect(clientHasOtherTime(bk({ startTime: '16:00', clientConfirm: { slot: A, firstSentAt: 'z', test: true } }))).toBe(false);
+    expect(JSON.stringify(buildBookingNotice(bk(), 'X', true))).toContain('更新如下');
+    expect(JSON.stringify(buildBookingNotice(bk(), 'X', false))).toContain('本次拍攝時間如下');
+  });
+  it('改了又改回客戶已經知道的時間：不再問、不算異動', () => {
+    const back = bk({ bookingCheck: { slot: '2026-12-25 16:00', clientSlot: '2026-12-25 14:00', askedAt: 'x' } });
+    expect(shouldAskPm(back, at('2026-12-18T11:00'))).toBe(false);
+    expect(clientHasOtherTime(back)).toBe(false);
+  });
+  it('登記錯客戶後改正：整套重來；改成整天會清掉舊時間', () => {
+    const old: any = { ...bk({ createdAt: '2026-12-01T00:00:00Z', bookingCheck: st({ confirmedAt: 'y', clientSentAt: 'z', clientSlot: '2026-12-25 14:00' }) }),
+      staffConfirm: { slot: '2026-12-25 14:00', confirmedAt: 'y' }, clientConfirm: { slot: '2026-12-25 14:00', firstSentAt: 'z' } };
+    const sync = (allDay = false, v = 'v2') => ({ ...old, ...(planShootSync({ uuid: 'u', action: 'upsert', title: 'B拍攝', vendorName: 'B', allDay,
+      startAt: allDay ? Date.parse('2026-12-25T00:00:00Z') : at('2026-12-25T14:00').getTime() }, v, [old], '2026-12-18', 'now') as any).data });
+    const fixed = sync();
+    expect(shouldAskPm(fixed, at('2026-12-18T11:00'))).toBe(true);
+    expect(clientHasOtherTime(fixed)).toBe(false);
+    expect(dueStaff(fixed, at('2026-12-24T10:00'))).toBe('ask');
+    expect(shouldNotifyClient(fixed, at('2026-12-24T12:00'))).toBe(true);
+    expect(sync(true, 'v').startTime).toBe('');
   });
 });
 
@@ -46,7 +69,7 @@ describe('通知客戶', () => {
     expect(nextBookingSend(b, at('2026-12-24T22:00'))).toBeNull();
   });
   it('客戶卡片沒有按鈕；PM 按鈕資料來回一致', () => {
-    expect(buildBookingNotice(bk(), 'X').contents).not.toHaveProperty('footer');
+    expect(buildBookingNotice(bk(), 'X', false).contents).not.toHaveProperty('footer');
     expect(JSON.stringify(buildPmCheckMessage(bk(), 'X', false))).toContain('需自行告知客戶');
     expect(parseBookingPostback(bookingPostback(bk()))).toEqual({ bookingId: 'b1', slot: '202612251400' });
     expect(parseBookingPostback('shoot=ok&b=b1&s=202612251400')).toBeNull();

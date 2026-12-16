@@ -28,7 +28,7 @@ import { isBookingChange, isShootUpcoming, planShootSync, toCalendarEvent, type 
 import { buildCheckPlan, runPublishAudit } from "./src/lib/publishAuditJob.js";
 import { lastShootDate } from "./src/lib/lastShoot.js";
 import { NOTIFY_KIND_MAP, resolveNotifyMode, resolvePerVendorMode, type NotifyMode, type NotifyRules } from "./src/lib/notify/kinds.js";
-import { bookingStateFor, buildBookingNotice, buildPmCheckMessage, dropTestBooking, nextBookingSend, parseBookingPostback, shouldAskPm, shouldSendBooking, type BookingCheckState, type BookingLike } from "./src/lib/shootBooking.js";
+import { bookingStateFor, buildBookingNotice, clientHasOtherTime, buildPmCheckMessage, dropTestBooking, nextBookingSend, parseBookingPostback, shouldAskPm, shouldSendBooking, type BookingCheckState, type BookingLike } from "./src/lib/shootBooking.js";
 import { payableMessage, shouldRemindPayable } from "./src/lib/notify/payableNotice.js";
 import { textToFlex, finalizeMessages, mentionAll, plainMentions, type FlexOptions } from "./src/lib/notify/flexCard.js";
 import { buildMoveConfirmMessage, buildMovedMessage, buildStaffCheckMessage, dueStaff, moveUpdate, parsePicked, parseStaffPostback, staffDaysToScan, staffStateFor } from "./src/lib/shootStaffCheck.js";
@@ -3630,13 +3630,15 @@ async function runShootConfirm(now = new Date()): Promise<number> {
     }
 
     if (toClient && v.clientLineGroupId) {
+      const changed = clientHasOtherTime(c as BookingLike);
       const r = await notify("shoot_reminder", [{ type: "group", id: String(v.clientLineGroupId), label: `客戶群組（${v.name || ""}）` }],
-        [mentionAll("拍攝時間通知，請協助確認。"), buildShootConfirmMessage({ booking: c, vendorName: v.name || "", now })],
+        [mentionAll(changed ? "拍攝時間有異動，請協助確認。" : "拍攝時間通知，請協助確認。"), buildShootConfirmMessage({ booking: c, vendorName: v.name || "", now, changed })],
         `${v.name || ""} ${slotOf(c)} 拍攝確認`);
       sent += r.sent;
       // 整個 clientConfirm 換掉（不用 merge）：時間改過的話，舊那場的紀錄要一起清掉
       // 沒送出去就不記，下個整點再試
-      if (r.sent) await d.ref.update({ clientConfirm: { ...stateFor(c), ...(r.mode === "test" ? { test: true } : {}), firstSentAt: now.toISOString() } });
+      const check = (raw as BookingLike).bookingCheck;
+      if (r.sent) await d.ref.update({ ...(check && r.mode === "live" ? { "bookingCheck.clientSlot": slotOf(c) } : {}), clientConfirm: { ...stateFor(c), ...(r.mode === "test" ? { test: true } : {}), firstSentAt: now.toISOString() } });
     }
   }
   return sent;
@@ -3784,9 +3786,11 @@ async function claimBooking(id: string, live: boolean, ready: (b: BookingLike) =
     const before = bookingStateFor(b);
     const { test: _t, ...clean } = { ...before, ...patch } as any;
     const next = { ...clean, ...((patch.test ?? before.test) ? { test: true } : {}) };
-    if (patch.clientSentAt && !patch.clientTest) delete next.clientTest;
-    tx.update(ref, { bookingCheck: next });
-    return { b: { ...b, bookingCheck: next }, undo: () => ref.update({ bookingCheck: raw.bookingCheck || null }) };
+    if (patch.clientSentAt && !patch.clientTest) { delete next.clientTest; next.clientSlot = before.slot; }
+    // 客戶剛收到新時間 → 前一天通知記的舊時間作廢，之後又改回去才會再通知
+    const stale = next.clientSlot === slotOf(b) && patch.clientSentAt && raw.clientConfirm && raw.clientConfirm.slot !== slotOf(b);
+    tx.update(ref, { bookingCheck: next, ...(stale ? { clientConfirm: null } : {}) });
+    return { b: { ...b, bookingCheck: next }, undo: () => ref.update({ bookingCheck: raw.bookingCheck || null, ...(stale ? { clientConfirm: raw.clientConfirm } : {}) }) };
   });
 }
 
@@ -3795,11 +3799,12 @@ async function sendBookingToClient(id: string, v: any, now: Date): Promise<"sent
   if (!v.clientLineGroupId) return "none";
   const [pmMode, mode] = await Promise.all(["shoot_booking_check", "shoot_booking"].map(bookingLive));
   if (mode === "off") return "none";
-  const c = await claimBooking(id, pmMode === "live", (b) => shouldSendBooking(b, now, mode === "live"),
+  let changed = false; // 要在記錄「客戶收過這個時間」之前判斷
+  const c = await claimBooking(id, pmMode === "live", (b) => { changed = clientHasOtherTime(b); return shouldSendBooking(b, now, mode === "live"); },
     { clientSentAt: now.toISOString(), ...(mode === "test" ? { clientTest: true } : {}) });
   if (!c) return "none";
   const r = await notify("shoot_booking", [{ type: "group", id: String(v.clientLineGroupId), label: `客戶群組（${v.name || ""}）` }],
-    [...(bookingStateFor(c.b).changed ? [mentionAll("拍攝時間有異動，請留意。")] : []), buildBookingNotice(c.b, v.name || "")], `${v.name || ""} ${slotOf(c.b)} 拍攝預約`);
+    [...(changed ? [mentionAll("拍攝時間有異動，請留意。")] : []), buildBookingNotice(c.b, v.name || "", changed)], `${v.name || ""} ${slotOf(c.b)} 拍攝預約`);
   if (!r.sent) { await c.undo(); return "none"; }
   return r.mode === "live" ? "sent" : "test";
 }
