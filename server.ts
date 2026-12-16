@@ -30,7 +30,7 @@ import { lastShootDate } from "./src/lib/lastShoot.js";
 import { NOTIFY_KIND_MAP, resolveNotifyMode, resolvePerVendorMode, type NotifyMode, type NotifyRules } from "./src/lib/notify/kinds.js";
 import { bookingStateFor, buildBookingNotice, buildPmCheckMessage, dropTestBooking, nextBookingSend, parseBookingPostback, shouldAskPm, shouldSendBooking, type BookingCheckState, type BookingLike } from "./src/lib/shootBooking.js";
 import { payableMessage, shouldRemindPayable } from "./src/lib/notify/payableNotice.js";
-import { textToFlex, finalizeMessages, type FlexOptions } from "./src/lib/notify/flexCard.js";
+import { textToFlex, finalizeMessages, mentionAll, plainMentions, type FlexOptions } from "./src/lib/notify/flexCard.js";
 import { buildMoveConfirmMessage, buildMovedMessage, buildStaffCheckMessage, dueStaff, moveUpdate, parsePicked, parseStaffPostback, staffDaysToScan, staffStateFor } from "./src/lib/shootStaffCheck.js";
 import { buildNotShotMessage, buildWrapMessage, dropTestWrap, dueWrap, isCounted, parseWrapPostback, uploadedSince, wrapDaysToScan, wrapStateFor, type WrapBooking } from "./src/lib/shootWrap.js";
 import { buildShootConfirmMessage, dropTestState, firstDueAt, isQuietHour, nextClientNotice, shootWhenLabel, taipeiAt, shouldNotifyClient, parseShootPostback, shootReplyText, slotCode, slotOf, staffShootText, stateFor, startAt, type ShootBookingLike } from "./src/lib/shootConfirm.js";
@@ -2905,13 +2905,20 @@ async function notify(kind: string, targets: NotifyTarget[], messages: any[], su
   for (const t of actual) {
     const units = t.type === "group" ? await groupMemberCount(t.id) : 1;
     try {
-      await sendLinePushMessages(t.id, finalizeMessages(msgs));
+      const own = t.type === "group" ? msgs : plainMentions(msgs); // 個人聊天不能標註所有人
+      try {
+        await sendLinePushMessages(t.id, finalizeMessages(own));
+      } catch (e: any) {
+        // 標註被拒（400）→ 換成一般文字再發一次，卡片和按鈕要保住
+        if (!own.some((m) => m?.type === "textV2") || !/\(400\)/.test(String(e?.message))) throw e;
+        await sendLinePushMessages(t.id, finalizeMessages(plainMentions(own)));
+      }
       results.push({ type: t.type, label: t.label, ok: true, units });
     } catch (e: any) {
       // 卡片格式被 LINE 拒絕（400）→ 改發純文字，通知不能因為版面漏掉
       if (msgs.some((m) => m?.type === "flex") && /\(400\)/.test(String(e?.message))) {
         try {
-          await sendLinePushMessages(t.id, finalizeMessages(msgs, true));
+          await sendLinePushMessages(t.id, finalizeMessages(plainMentions(msgs), true));
           results.push({ type: t.type, label: t.label, ok: true, units, note: "卡片被拒，改發文字", error: String(e?.message || e).slice(0, 300) });
           continue;
         } catch (e2: any) { e = e2; }
@@ -3624,7 +3631,7 @@ async function runShootConfirm(now = new Date()): Promise<number> {
 
     if (toClient && v.clientLineGroupId) {
       const r = await notify("shoot_reminder", [{ type: "group", id: String(v.clientLineGroupId), label: `客戶群組（${v.name || ""}）` }],
-        [buildShootConfirmMessage({ booking: c, vendorName: v.name || "", now })],
+        [mentionAll("拍攝時間通知，請協助確認。"), buildShootConfirmMessage({ booking: c, vendorName: v.name || "", now })],
         `${v.name || ""} ${slotOf(c)} 拍攝確認`);
       sent += r.sent;
       // 整個 clientConfirm 換掉（不用 merge）：時間改過的話，舊那場的紀錄要一起清掉
@@ -3792,7 +3799,7 @@ async function sendBookingToClient(id: string, v: any, now: Date): Promise<"sent
     { clientSentAt: now.toISOString(), ...(mode === "test" ? { clientTest: true } : {}) });
   if (!c) return "none";
   const r = await notify("shoot_booking", [{ type: "group", id: String(v.clientLineGroupId), label: `客戶群組（${v.name || ""}）` }],
-    [buildBookingNotice(c.b, v.name || "")], `${v.name || ""} ${slotOf(c.b)} 拍攝預約`);
+    [...(bookingStateFor(c.b).changed ? [mentionAll("拍攝時間有異動，請留意。")] : []), buildBookingNotice(c.b, v.name || "")], `${v.name || ""} ${slotOf(c.b)} 拍攝預約`);
   if (!r.sent) { await c.undo(); return "none"; }
   return r.mode === "live" ? "sent" : "test";
 }

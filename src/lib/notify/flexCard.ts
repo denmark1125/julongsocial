@@ -138,6 +138,16 @@ export function textToFlex(full: string, opts: FlexOptions = {}): any {
   };
 }
 
+/**
+ * 「@All 文字」：標註群組所有人，關靜音的人通常也會跳通知（12-16 使用者）。卡片裡不能標註，所以另外放一則在卡片前面，
+ * 同一次發送不多扣則數。只有群組能標註，發給個人（含測試模式）要用 plainMentions 換成一般文字。
+ */
+export function mentionAll(text: string): any {
+  return { type: 'textV2', text: `{all} ${text}`, substitution: { all: { type: 'mention', mentionee: { type: 'all' } } } };
+}
+export const plainMentions = (msgs: any[]): any[] =>
+  msgs.map(m => (m?.type === 'textV2' ? { type: 'text', text: String(m.text).replace('{all}', '@All') } : m));
+
 /** 送出前拿掉內部欄位；fallback=true 時把卡片換回純文字 */
 export function finalizeMessages(msgs: any[], fallback = false): any[] {
   return msgs.map(m => {
