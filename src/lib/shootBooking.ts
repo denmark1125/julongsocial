@@ -116,7 +116,7 @@ export function buildBookingNotice(b: BookingLike, vendorName: string) {
   const when = shootWhenLabel(b);
   const changed = bookingStateFor(b).changed;
   return card(`${vendorName}｜${changed ? '拍攝時間異動' : '拍攝預約通知'}`, when, [
-    say(changed ? '您好，您的拍攝時間已調整為：' : '您好，已為您安排拍攝時間：'),
+    say(changed ? '您好，拍攝時間更新如下：' : '您好，本次拍攝時間如下：'),
     row('拍攝時間', when),
     ...(b.location ? [row('拍攝地點', b.location)] : []),
     small('如需調整請於群組告知，謝謝您。'),

@@ -22,8 +22,8 @@ describe('新預約請 PM 核對', () => {
     expect(shouldAskPm(moved(st({ confirmedAt: 'y', clientSentAt: 'z' })), at('2026-12-18T11:00'))).toBe(true);
     expect(bookingStateFor(moved(st({ clientSentAt: 'z' }))).changed).toBe(true);
     expect(bookingStateFor(moved(st({ clientSentAt: 'z', clientTest: true }))).changed).toBeUndefined();
-    expect(JSON.stringify(buildBookingNotice(moved(st({ clientSentAt: 'z' })), 'X'))).toContain('已調整為');
-    expect(JSON.stringify(buildBookingNotice(bk(), 'X'))).toContain('已為您安排');
+    expect(JSON.stringify(buildBookingNotice(moved(st({ clientSentAt: 'z' })), 'X'))).toContain('更新如下');
+    expect(JSON.stringify(buildBookingNotice(bk(), 'X'))).toContain('本次拍攝時間如下');
   });
 });
 
